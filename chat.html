@@ -200,10 +200,10 @@ body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Ar
     <div class="messages" id="messages" aria-live="polite"></div>
     <div class="thumb-strip" id="thumbStrip" hidden></div>
     <div class="composer">
-      <button type="button" class="icon-btn" id="attachBtn" title="Attach a picture" aria-label="Attach a picture">&#xFF0B;</button>
-      <input type="file" id="fileInput" accept="image/*" multiple class="file-input-visually-hidden">
+      <button type="button" class="icon-btn" id="attachBtn" title="Attach a picture or file" aria-label="Attach a picture or file">&#xFF0B;</button>
+      <input type="file" id="fileInput" accept="image/*,.txt,.md,.markdown,.csv,.tsv,.json,.log,.html,.htm,.xml,.js,.mjs,.ts,.py,.css,.yml,.yaml,text/plain,text/markdown,text/csv,application/json" multiple class="file-input-visually-hidden">
       <input type="file" id="cameraInput" accept="image/*" capture="environment" class="file-input-visually-hidden">
-      <input type="file" id="chooseFileInput" accept="image/*" multiple class="file-input-visually-hidden">
+      <input type="file" id="chooseFileInput" accept="image/*,.txt,.md,.markdown,.csv,.tsv,.json,.log,.html,.htm,.xml,.js,.mjs,.ts,.py,.css,.yml,.yaml,text/plain,text/markdown,text/csv,application/json" multiple class="file-input-visually-hidden">
       <div class="attach-menu" id="attachMenu" hidden>
         <button type="button" id="libraryBtn">Photo Library</button>
         <button type="button" id="cameraBtn">Camera</button>
@@ -213,7 +213,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Ar
       <button class="send-btn" id="sendBtn" title="Send" aria-label="Send">&uarr;</button>
     </div>
     <audio id="voiceAudio" playsinline preload="auto" style="position:absolute;width:1px;height:1px;opacity:0;pointer-events:none" aria-hidden="true"></audio>
-    <div class="hint">Through a secure proxy &mdash; no downloads, no key needed.</div>
+    <div class="hint">Tap + to attach a picture or a text file. Through a secure proxy &mdash; no downloads, no key needed.</div>
   </div>
 </div>
 <script>
@@ -224,7 +224,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Ar
    and no on-device models are offered or loaded. */
 const WORKER_URL = "https://echo-chat-llama-proxy.evan996.workers.dev/v1/chat/completions";
 const MODEL = "meta-llama/Llama-4-Maverick-17B-128E-Instruct-FP8";
-const SYSTEM_PROMPT = "You are Tiny Tim, a helpful assistant inside a small chat app, powered by Google's Gemma 4 model. Don't mention the model unless someone asks; if asked what powers you or what model you are, answer honestly: Gemma 4. Answer clearly and concisely. When the user sends a picture, look at it and describe or answer about what is actually in it. Use Markdown sparingly (short paragraphs, occasional lists or code blocks).";
+const SYSTEM_PROMPT = "You are Tiny Tim, a helpful assistant inside a small chat app, powered by Google's Gemma 4 model. Don't mention the model unless someone asks; if asked what powers you or what model you are, answer honestly: Gemma 4. Answer clearly and concisely. When the user sends a picture, look at it and describe or answer about what is actually in it. When the user attaches a file, its text is included in their message between file markers; read it and answer about its actual contents. Use Markdown sparingly (short paragraphs, occasional lists or code blocks).";
 const HISTORY_LIMIT = 20;
 /* ---- Real Tiny dog avatar, state-swapped (not a timer) ----
    NORMAL = indoor face-forward cute (default). THINKING = outdoor side
@@ -267,6 +267,7 @@ const statusPill = document.getElementById("statusPill");
 const statusText = document.getElementById("statusText");
 
 let pendingImages = []; // JPEG data URLs, up to 3
+let pendingFiles = []; // {name, text} text-file attachments, up to 3
 let multiNote = ""; // shown when extra picked pictures were not added
 const history = [];      // {role, content} in OpenAI chat format
 
@@ -698,12 +699,29 @@ function gateBlockMessage() {
   if (gateUser) return "You have reached your daily limit of 10 chats after sign-in.";
   return "You have used 10 chats today. Sign in to get another 10 chats a day: tiny-signin.html";
 }
+/* History for the wire: only the newest user message carries full
+   picture/file payloads. Older attachments shrink to a note so a long
+   chat with several files stays under the Worker's text/body caps. */
+function payloadHistory() {
+  const recent = history.slice(-HISTORY_LIMIT);
+  let lastUser = -1;
+  recent.forEach(function (m, i) { if (m.role === "user") lastUser = i; });
+  return recent.map(function (m, i) {
+    if (i === lastUser || !Array.isArray(m.content)) return m;
+    const parts = m.content.map(function (part) {
+      if (part.type === "image_url") return { type: "text", text: "[picture attached earlier in this chat]" };
+      if (part.type === "text" && part.text.length > 2000) return { type: "text", text: part.text.slice(0, 2000) + "\n[attachment text trimmed in later turns]" };
+      return part;
+    });
+    return { role: m.role, content: parts };
+  });
+}
 async function send() {
   if (!gateAuthReady) { addBubble("in", "<p>Checking sign-in, please try again in a moment.</p>", "error"); return; }
   stopSpeaking();
   setTinyAvatar("thinking");
   const text = inputEl.value.trim();
-  if ((!text && !pendingImages.length) || sendBtn.disabled) { setTinyAvatar("normal"); return; }
+  if ((!text && !pendingImages.length && !pendingFiles.length) || sendBtn.disabled) { setTinyAvatar("normal"); return; }
   /* Display-only early stop: saves a round-trip when the mirrored
      count already says the bucket is full. NOT enforcement -- a stale
      or cleared localStorage simply falls through to the POST, and the
@@ -711,15 +729,21 @@ async function send() {
   if (!gateOwner && gateCount() >= GATE_LIMIT) { gateSyncFromServer(); gateSignInBubble(); setTinyAvatar("normal"); return; }
   gateRefreshBar();
   const images = pendingImages.slice();
+  const files = pendingFiles.slice();
   pendingImages = [];
+  pendingFiles = [];
   multiNote = "";
   renderThumbs();
   inputEl.value = "";
   autoresize();
   let content;
-  if (images.length) {
-    const parts = [];
-    if (text) parts.push({ type: "text", text: text });
+  let fileText = "";
+  files.forEach(function (f) {
+    fileText += "\n\n--- Attached file: " + f.name + " ---\n" + f.text + "\n--- End of file: " + f.name + " ---";
+  });
+  const fullText = (text || (files.length ? "Please read the attached file and tell me what is in it." : "Please look at the attached picture.")) + fileText;
+  if (images.length || files.length) {
+    const parts = [{ type: "text", text: fullText }];
     images.forEach(function (url) { parts.push({ type: "image_url", image_url: { url: url } }); });
     content = parts;
   } else {
@@ -727,13 +751,17 @@ async function send() {
   }
   history.push({ role: "user", content: content });
   if (images.length) images.forEach(function (url, i) { addPictureBubble(url, i === 0 ? text : ""); });
-  else addBubble("out", "<p>" + esc(text).replace(/\n/g, "<br>") + "</p>");
+  if (files.length || !images.length) {
+    let bubbleText = text;
+    files.forEach(function (f) { bubbleText += (bubbleText ? "\n" : "") + "Attached file: " + f.name; });
+    if (bubbleText) addBubble("out", "<p>" + esc(bubbleText).replace(/\n/g, "<br>") + "</p>");
+  }
   setStatus("working", "Thinking\u2026");
   sendBtn.disabled = true;
   try {
     const payload = {
       model: MODEL,
-      messages: [{ role: "system", content: SYSTEM_PROMPT }].concat(history.slice(-HISTORY_LIMIT)),
+      messages: [{ role: "system", content: SYSTEM_PROMPT }].concat(payloadHistory()),
       temperature: 0.7,
       max_tokens: 1024
     };
@@ -830,37 +858,58 @@ window.addEventListener("focus", endPick);
   var el = document.getElementById(id);
   el.addEventListener("cancel", endPick);
 });
+var TEXT_FILE_EXT = /\.(txt|md|markdown|csv|tsv|json|log|html?|xml|mjs|js|ts|py|css|ya?ml)$/i;
+function isTextFile(f) {
+  return TEXT_FILE_EXT.test(f.name || "") || /^text\//.test(f.type || "") || f.type === "application/json";
+}
 function handlePickedFile(pickedInput) {
   const picked = pickedInput.files ? Array.prototype.slice.call(pickedInput.files) : [];
   pickedInput.value = "";
   if (!picked.length) return;
-  const room = Math.max(0, 3 - pendingImages.length);
-  if (picked.length > room) multiNote = "Up to 3 pictures at a time \u2014 extra pictures were not added.";
-  const files = picked.slice(0, room);
   (function processNext(i) {
-    if (i >= files.length) { renderThumbs(); return; }
-    const reader = new FileReader();
-    reader.onload = function () {
-      const img = new Image();
-      img.onload = function () {
-        const maxDim = 1024;
-        let w = img.naturalWidth, h = img.naturalHeight;
-        const scale = Math.min(1, maxDim / Math.max(w, h));
-        w = Math.max(1, Math.round(w * scale));
-        h = Math.max(1, Math.round(h * scale));
-        const c = document.createElement("canvas");
-        c.width = w; c.height = h;
-        c.getContext("2d").drawImage(img, 0, 0, w, h);
-        let q = 0.85, url = c.toDataURL("image/jpeg", q);
-        while (url.length > 2000000 && q > 0.4) { q -= 0.15; url = c.toDataURL("image/jpeg", q); }
-        pendingImages.push(url);
+    if (i >= picked.length) { renderThumbs(); return; }
+    const file = picked[i];
+    if (/^image\//.test(file.type || "") || /\.(jpe?g|png|gif|webp|heic|heif)$/i.test(file.name || "")) {
+      if (pendingImages.length >= 3) { multiNote = "Up to 3 pictures at a time \u2014 extra pictures were not added."; processNext(i + 1); return; }
+      const reader = new FileReader();
+      reader.onload = function () {
+        const img = new Image();
+        img.onload = function () {
+          const maxDim = 1024;
+          let w = img.naturalWidth, h = img.naturalHeight;
+          const scale = Math.min(1, maxDim / Math.max(w, h));
+          w = Math.max(1, Math.round(w * scale));
+          h = Math.max(1, Math.round(h * scale));
+          const c = document.createElement("canvas");
+          c.width = w; c.height = h;
+          c.getContext("2d").drawImage(img, 0, 0, w, h);
+          let q = 0.85, url = c.toDataURL("image/jpeg", q);
+          while (url.length > 2000000 && q > 0.4) { q -= 0.15; url = c.toDataURL("image/jpeg", q); }
+          pendingImages.push(url);
+          processNext(i + 1);
+        };
+        img.onerror = function () { multiNote = "That picture could not be read in this browser \u2014 try a JPG or PNG."; processNext(i + 1); };
+        img.src = reader.result;
+      };
+      reader.onerror = function () { multiNote = "That picture could not be read \u2014 please try again."; processNext(i + 1); };
+      reader.readAsDataURL(file);
+    } else if (isTextFile(file)) {
+      if (pendingFiles.length >= 3) { multiNote = "Up to 3 files at a time \u2014 extra files were not added."; processNext(i + 1); return; }
+      if (file.size > 2000000) { multiNote = "\u201c" + file.name + "\u201d is over 2 MB \u2014 please attach a smaller file."; processNext(i + 1); return; }
+      const reader = new FileReader();
+      reader.onload = function () {
+        let text = String(reader.result || "").replace(/\u0000/g, "");
+        if (text.length > 12000) text = text.slice(0, 12000) + "\n[File trimmed to the first 12,000 characters for Tiny Tim.]";
+        if (!text.trim()) { multiNote = "\u201c" + file.name + "\u201d looks empty \u2014 nothing was attached."; processNext(i + 1); return; }
+        pendingFiles.push({ name: file.name, text: text });
         processNext(i + 1);
       };
-      img.onerror = function () { processNext(i + 1); };
-      img.src = reader.result;
-    };
-    reader.onerror = function () { processNext(i + 1); };
-    reader.readAsDataURL(files[i]);
+      reader.onerror = function () { multiNote = "That file could not be read \u2014 please try again."; processNext(i + 1); };
+      reader.readAsText(file);
+    } else {
+      multiNote = "\u201c" + file.name + "\u201d is not a type Tiny Tim can read yet \u2014 pictures and text files (txt, md, csv, json) work.";
+      processNext(i + 1);
+    }
   })(0);
 }
 fileInput.addEventListener("change", function () { endPick(); handlePickedFile(fileInput); });
@@ -868,7 +917,7 @@ cameraInput.addEventListener("change", function () { endPick(); handlePickedFile
 chooseFileInput.addEventListener("change", function () { endPick(); handlePickedFile(chooseFileInput); });
 function renderThumbs() {
   thumbStrip.innerHTML = "";
-  thumbStrip.hidden = !pendingImages.length && !multiNote;
+  thumbStrip.hidden = !pendingImages.length && !pendingFiles.length && !multiNote;
   pendingImages.forEach(function (url, i) {
     const d = document.createElement("div");
     d.className = "thumb";
@@ -880,6 +929,21 @@ function renderThumbs() {
     x.setAttribute("aria-label", "Remove picture");
     x.addEventListener("click", function () { pendingImages.splice(i, 1); if (pendingImages.length < 3) multiNote = ""; renderThumbs(); });
     d.appendChild(img);
+    d.appendChild(x);
+    thumbStrip.appendChild(d);
+  });
+  pendingFiles.forEach(function (f, i) {
+    const d = document.createElement("div");
+    d.className = "thumb";
+    d.style.cssText = "display:flex;align-items:center;gap:6px;padding:6px 10px;border:1px solid var(--line);border-radius:10px;font-size:12px;max-width:220px;";
+    const label = document.createElement("span");
+    label.textContent = f.name;
+    label.style.cssText = "overflow:hidden;text-overflow:ellipsis;white-space:nowrap;";
+    const x = document.createElement("button");
+    x.textContent = "\u00D7";
+    x.setAttribute("aria-label", "Remove file");
+    x.addEventListener("click", function () { pendingFiles.splice(i, 1); if (pendingFiles.length < 3) multiNote = ""; renderThumbs(); });
+    d.appendChild(label);
     d.appendChild(x);
     thumbStrip.appendChild(d);
   });
@@ -906,7 +970,7 @@ sendBtn.addEventListener("click", send);
   h = h % 12 || 12;
   const min = String(d.getMinutes()).padStart(2, "0");
   document.getElementById("timeLabel").textContent = "Today \u00B7 " + h + ":" + min + " " + ap;
-  addSpeakButton(addBubble("in", md("Hi, I'm Tiny Tim. I'm here to help you identify wildlife in your pictures. Feel free to ask me anything, or attach a picture and I'll take a look.")), "Hi, I'm Tiny Tim. I'm here to help you identify wildlife in your pictures. Feel free to ask me anything, or attach a picture and I'll take a look.");
+  addSpeakButton(addBubble("in", md("Hi, I'm Tiny Tim. I'm here to help you identify wildlife in your pictures. Feel free to ask me anything, or attach a picture or a file and I'll take a look.")), "Hi, I'm Tiny Tim. I'm here to help you identify wildlife in your pictures. Feel free to ask me anything, or attach a picture or a file and I'll take a look.");
   try { Object.keys(TINY_AVATARS).forEach(function (k) { const p = new Image(); p.src = TINY_AVATARS[k].src; }); } catch (e) {}
   autoresize();
   gateSyncFromServer();
@@ -918,7 +982,7 @@ var btn=document.getElementById("topMenuBtn"), menu=document.getElementById("top
 if(btn&&menu){btn.addEventListener("click",function(){menu.hidden=!menu.hidden;});
 document.addEventListener("click",function(e){if(!menu.hidden&&e.target!==btn&&!menu.contains(e.target)){menu.hidden=true;}});}
 var nc=document.getElementById("menuNewChat");
-if(nc){nc.addEventListener("click",function(){menu.hidden=true;var m=document.getElementById("messages");if(m){m.innerHTML="";}try{addBubble("in",md("Hi, I'm Tiny Tim. I'm here to help you identify wildlife in your pictures. Feel free to ask me anything, or attach a picture and I'll take a look."));}catch(e){}});}
+if(nc){nc.addEventListener("click",function(){menu.hidden=true;var m=document.getElementById("messages");if(m){m.innerHTML="";}try{addBubble("in",md("Hi, I'm Tiny Tim. I'm here to help you identify wildlife in your pictures. Feel free to ask me anything, or attach a picture or a file and I'll take a look."));}catch(e){}});}
 var si=document.getElementById("menuSignIn");
 if(si){si.addEventListener("click",function(){window.location.href="tiny-signin.html";});}
 var so=document.getElementById("menuSignOut");
