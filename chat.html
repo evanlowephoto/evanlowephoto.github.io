@@ -142,7 +142,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Ar
 .phone-shell:focus-within .chat-header .agent{top:56px}
 .phone-shell:focus-within .chat-header .agent .avatar-wrap{width:64px;height:64px}
 .phone-shell:focus-within .chat-header .agent .avatar-img,.phone-shell:focus-within .chat-header .agent .avatar-emoji{width:64px;height:64px}
-.messages{padding-top:244px}
+.messages{padding-top:430px} /* subscription terms in header */
 .subscribe-link{pointer-events:auto;position:relative;z-index:31;line-height:1.35;padding:6px 4px;background:rgba(10,14,20,.88);border-radius:10px}
 
 /* FLOATING TINY HEAD v5 — Muse-style top: Tiny centre, name pill with status
@@ -177,7 +177,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Ar
   .phone-shell:focus-within .chat-header .agent{top:6px}
   .phone-shell:focus-within .chat-header .agent .avatar-wrap,.phone-shell:focus-within .chat-header .agent .avatar-img,.phone-shell:focus-within .chat-header .agent .avatar-emoji{width:44px;height:44px}
   .chat-header{padding-top:96px}
-  .messages{padding-top:128px}
+  .messages{padding-top:264px} /* subscription terms, landscape */
   .top-menu-btn{top:calc(env(safe-area-inset-top,0px) + 8px)}
   .top-menu{top:calc(env(safe-area-inset-top,0px) + 60px)}
 }
@@ -366,7 +366,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Ar
     <div class="time-label" id="gateBar" style="font-size:12.5px;color:var(--muted)">Checking sign-in&hellip;</div>
     <div class="time-label" id="timeLabel"></div>
     <a class="subscribe-link" href="tiny-signin.html?v=20261228c&next=subscribe">Subscribe — unlimited Tiny Tim + Monty, $4.99/month (sign in first)</a>
-    <p class="sub-terms" style="text-align:center;font-size:12px;line-height:1.45;margin:2px 12px 6px">$4.99 is charged every month to your payment method and renews automatically until you cancel. Cancel anytime online from the chat menu (Manage subscription), the link in your receipt email, or by emailing elowe7385@gmail.com; cancellation stops the next renewal and unlimited access continues to the end of the paid month. No refund for a partial month except where required by law. Taxes may apply. We will email at least 30 days before any price change. Unlimited chats are subject to fair-use and abuse limits in the <a href="policy.html#subscription-terms">Subscription Terms</a>.</p>
+    <p class="sub-terms" style="pointer-events:auto;position:relative;z-index:31;text-align:center;font-size:12px;line-height:1.45;margin:2px 12px 6px">$4.99 is charged every month to your payment method and renews automatically until you cancel. Cancel anytime online from the chat menu (Manage subscription), the link in your receipt email, or by emailing elowe7385@gmail.com; cancellation stops the next renewal and unlimited access continues to the end of the paid month. No refund for a partial month except where required by law. Taxes may apply. We will email at least 30 days before any price change. Unlimited chats are subject to fair-use and abuse limits in the <a href="policy.html#subscription-terms">Subscription Terms</a>.</p>
     </div>
     <div class="messages" id="messages" aria-live="polite"></div>
     <div class="thumb-strip" id="thumbStrip" hidden></div>
@@ -452,7 +452,7 @@ function setStatus(mode, text) {
   statusPill.classList.toggle("working", mode === "working");
   statusText.textContent = text;
 }
-function scrollDown() { messagesEl.scrollTop = messagesEl.scrollHeight; }
+function scrollDown() { messagesEl.scrollTop = messagesEl.querySelectorAll(".msg").length <= 1 ? 0 : messagesEl.scrollHeight; }
 function esc(s) {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
