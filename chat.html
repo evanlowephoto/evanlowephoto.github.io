@@ -560,7 +560,7 @@ function stopSpeaking() {
   try { if (currentTone) { try { currentTone.stop(); } catch (e) {} currentTone = null; } } catch (e) {}
   const a = getVoiceAudio(); if (a) { try { a.pause(); } catch (e) {} }
   if (currentAudioUrl) { try { URL.revokeObjectURL(currentAudioUrl); } catch (e) {} currentAudioUrl = ""; }
-  if (activeSpeakBtn) { activeSpeakBtn.textContent = "Tap here to listen to whole chat"; activeSpeakBtn.classList.remove("playing"); activeSpeakBtn = null; }
+  if (activeSpeakBtn) { activeSpeakBtn.textContent = "Tap here to listen"; activeSpeakBtn.classList.remove("playing"); activeSpeakBtn = null; }
   setTinyAvatar("normal");
 }
 function fmtTime(d) {
@@ -717,39 +717,31 @@ function splitForSpeech(text) {
   if (cur.trim()) parts.push(cur.trim());
   return parts.length ? parts : [String(text)];
 }
-function wholeChatText(fallbackText) {
-  // Listen reads the WHOLE visible chat in order (Evan, 2026-12-28),
-  // not just the bubble the button sits in. Speaker labels keep the
-  // turns straight; speak buttons themselves are excluded.
-  const parts = [];
-  messagesEl.querySelectorAll(".msg, .pic-bubble").forEach(function (node) {
-    const clone = node.cloneNode(true);
-    clone.querySelectorAll(".speak-row").forEach(function (r) { r.remove(); });
-    const text = cleanForSpeech(clone.textContent || "");
-    if (node.classList.contains("pic-bubble")) {
-      parts.push("You attached a picture" + (text ? ": " + text : "") + ".");
-    } else if (text) {
-      parts.push((node.classList.contains("out") ? "You said. " : "Tiny Tim said. ") + text);
-    }
-  });
-  return parts.join(" ") || cleanForSpeech(fallbackText);
+function bubbleSpeechText(rawText) {
+  // Listen reads ONLY the bubble the button sits in (Evan,
+  // 2026-12-28): Tiny Tim speaks his own reply naturally. No
+  // whole-prompt readback, no spoken "Tiny Tim said." / "You
+  // said." labels, the visitor's own words are never read back.
+  return cleanForSpeech(rawText);
 }
 
 function addSpeakButton(bubble, rawText) {
   if (!cleanForSpeech(rawText)) return;
   const row = document.createElement("div"); row.className = "speak-row";
   const btn = document.createElement("button"); btn.type = "button"; btn.className = "speak-btn";
-  btn.textContent = "Tap here to listen to whole chat"; btn.setAttribute("aria-label", "Tap here to listen to whole chat");
+  btn.textContent = "Tap here to listen"; btn.setAttribute("aria-label", "Tap here to listen to this message");
   btn.addEventListener("click", function () {
     unlockAudio(); // must run synchronously inside this tap
     if (activeSpeakBtn === btn) { stopSpeaking(); return; }
     stopSpeaking(); activeSpeakBtn = btn; btn.classList.add("playing"); btn.textContent = "Stop";
     const run = speechRun;
-    const fullText = wholeChatText(rawText);
-    // Server-side concat (iOS fix 3, 2026-12-28): the whole chat
+    const fullText = bubbleSpeechText(rawText);
+    // Server-side concat (iOS fix 3, 2026-12-28): this bubble's
     // text goes to the Worker in ONE request; the Worker splits,
-    // synthesizes, strips each chunk's Xing header, and returns
-    // ONE MP3. This page does no chunking, decoding, or WAV/blob
+    // synthesizes, strips each chunk's Xing header, trims the
+    // silence padding Kokoro puts around every sentence segment
+    // (consistent short pauses, no dead gaps), and returns ONE
+    // MP3. This page does no chunking, decoding, or WAV/blob
     // assembly -- it plays that single MP3 file. Fallback remains
     // the browser voice, chunked locally.
     (async function () {
