@@ -41,6 +41,134 @@
 input[type="email"],input[type="password"],input[type="text"]{min-height:44px}
 button{min-height:44px}
 </style>
+<script>
+/* ERL outage banner: graceful popup when Firebase / Cloudflare / Stripe / chat
+   services fail. Auto-dismisses when the service recovers (health-check retry
+   every 15s). 4xx responses (auth, limits) are NOT outages. */
+(function () {
+  "use strict";
+  if (window.ERLOutage) return;
+  var MSG = "We're experiencing a temporary service outage and are working to get things back online. Thanks for hanging in there.";
+  var BACK = "Back online — thanks for hanging in there.";
+  var HEALTH = {
+    chat: "https://echo-chat-llama-proxy.evan996.workers.dev/v1/chat/count",
+    checkout: "https://erl-print-orders.evan996.workers.dev/health",
+    signin: "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js"
+  };
+  var down = {}, dismissed = false, timer = null, banner = null, textEl = null, hideTimer = null;
+  var origFetch = window.fetch ? window.fetch.bind(window) : null;
+
+  function serviceFor(url) {
+    url = String(url || "");
+    if (url.indexOf("erl-visitor-counter") !== -1) return null; // non-essential
+    if (url.indexOf("echo-chat-llama-proxy") !== -1) return "chat";
+    if (url.indexOf("erl-print-orders") !== -1) return "checkout";
+    if (url.indexOf("identitytoolkit.googleapis.com") !== -1 ||
+        url.indexOf("securetoken.googleapis.com") !== -1) return "signin";
+    if (url.indexOf("checkout.stripe.com") !== -1 || url.indexOf("js.stripe.com") !== -1) return "payment";
+    return null;
+  }
+  function anyDown() { for (var k in down) if (down[k]) return true; return false; }
+
+  function ensureBanner() {
+    if (banner || !document.body) return;
+    banner = document.createElement("div");
+    banner.id = "erl-outage-banner";
+    banner.setAttribute("role", "status");
+    banner.setAttribute("aria-live", "polite");
+    banner.style.cssText = "position:fixed;top:calc(10px + env(safe-area-inset-top,0px));left:50%;" +
+      "transform:translateX(-50%);z-index:99999;width:min(560px,calc(100vw - 24px));box-sizing:border-box;" +
+      "background:#1c1710;color:#f5ead2;border:1px solid #e8b93e;border-radius:14px;" +
+      "padding:12px 8px 12px 16px;display:none;align-items:center;gap:6px;" +
+      "font:15px/1.45 -apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;" +
+      "box-shadow:0 10px 34px rgba(0,0,0,.45)";
+    textEl = document.createElement("span");
+    textEl.style.cssText = "flex:1";
+    var retry = document.createElement("button");
+    retry.type = "button"; retry.textContent = "Retry now";
+    retry.style.cssText = "min-height:44px;padding:0 12px;background:none;border:1px solid #e8b93e;" +
+      "border-radius:10px;color:#e8b93e;font:inherit;font-weight:600;cursor:pointer;white-space:nowrap";
+    retry.addEventListener("click", function () { checkHealth(); });
+    var close = document.createElement("button");
+    close.type = "button"; close.textContent = "×"; close.setAttribute("aria-label", "Dismiss");
+    close.style.cssText = "min-width:44px;min-height:44px;background:none;border:none;color:#f5ead2;" +
+      "font-size:24px;cursor:pointer;line-height:1";
+    close.addEventListener("click", function () {
+      dismissed = true; if (banner) banner.style.display = "none";
+    });
+    banner.appendChild(textEl); banner.appendChild(retry); banner.appendChild(close);
+    document.body.appendChild(banner);
+  }
+  function render() {
+    ensureBanner(); if (!banner) return;
+    if (anyDown()) {
+      if (hideTimer) { clearTimeout(hideTimer); hideTimer = null; }
+      textEl.textContent = MSG;
+      banner.style.display = dismissed ? "none" : "flex";
+    } else if (banner.style.display !== "none" && !dismissed) {
+      textEl.textContent = BACK;
+      banner.style.display = "flex";
+      if (hideTimer) clearTimeout(hideTimer);
+      hideTimer = setTimeout(function () { if (banner) banner.style.display = "none"; }, 4000);
+    } else {
+      banner.style.display = "none";
+    }
+  }
+  function report(service) {
+    if (!service || down[service]) { if (service) render(); return; }
+    down[service] = true; render(); startPolling();
+  }
+  function clear(service) {
+    if (!service || !down[service]) return;
+    delete down[service];
+    if (!anyDown()) { stopPolling(); render(); dismissed = false; }
+    else render();
+  }
+  function checkHealth() {
+    if (!origFetch) return;
+    Object.keys(down).forEach(function (service) {
+      var url = HEALTH[service];
+      if (!url) return; // e.g. payment: clears on next successful request
+      origFetch(url, { method: "GET", cache: "no-store" }).then(function (res) {
+        if (res && res.status < 500) clear(service);
+      }).catch(function () { /* still down; keep polling */ });
+    });
+    if (down.connection && navigator.onLine) clear("connection");
+  }
+  function startPolling() {
+    if (timer) return;
+    timer = setInterval(checkHealth, 15000);
+  }
+  function stopPolling() { if (timer) { clearInterval(timer); timer = null; } }
+
+  if (origFetch) {
+    window.fetch = function (input, init) {
+      var url = (input && typeof input === "object" && input.url) ? input.url : input;
+      var service = serviceFor(url);
+      var p = origFetch(input, init);
+      if (!service) return p;
+      return p.then(function (res) {
+        if (res && res.status >= 500) report(service); else clear(service);
+        return res;
+      }, function (err) { report(service); throw err; });
+    };
+  }
+  window.addEventListener("offline", function () { report("connection"); });
+  window.addEventListener("online", function () { clear("connection"); checkHealth(); });
+  if (document.readyState === "loading")
+    document.addEventListener("DOMContentLoaded", render);
+  else render();
+
+  window.ERLOutage = {
+    report: report, clear: clear, checkHealth: checkHealth,
+    _state: function () {
+      return { down: Object.keys(down), dismissed: dismissed,
+               visible: !!(banner && banner.style.display !== "none"),
+               text: textEl ? textEl.textContent : null, polling: !!timer };
+    }
+  };
+})();
+</script>
 </head>
 <body>
 <div class="wrap">
