@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://www.gstatic.com https://cdn.jsdelivr.net https://esm.sh; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self' https://echo-chat-llama-proxy.evan996.workers.dev https://www.gstatic.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://cdn.jsdelivr.net https://esm.sh https://ampixa.github.io https://huggingface.co; media-src 'self' blob: data:; object-src 'none'; base-uri 'self'; form-action 'self';">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://www.gstatic.com; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self' https://echo-chat-llama-proxy.evan996.workers.dev https://www.gstatic.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com; media-src 'self' blob: data:; object-src 'none'; base-uri 'self'; form-action 'self';">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
 <link rel="icon" href="data:,">
@@ -516,6 +516,7 @@ function unlockAudio() {
 }
 function stopSpeaking() {
   speechRun++;
+  try { if ("speechSynthesis" in window) window.speechSynthesis.cancel(); } catch (e) {}
   try { if (currentSource) { try { currentSource.stop(); } catch (e) {} try { currentSource.disconnect(); } catch (e) {} currentSource = null; } } catch (e) {}
   try { if (currentTone) { try { currentTone.stop(); } catch (e) {} currentTone = null; } } catch (e) {}
   const a = getVoiceAudio(); if (a) { try { a.pause(); } catch (e) {} }
@@ -531,16 +532,6 @@ function fmtTime(d) {
 }
 function setShortVoiceStatus(text) {}
 
-function wavBlobFromSamples(samples, sampleRate) {
-  const sr = sampleRate || 22050;
-  const n = samples.length, bytes = 44 + n * 2, buf = new ArrayBuffer(bytes), v = new DataView(buf);
-  function ws(off, str) { for (let i = 0; i < str.length; i++) v.setUint8(off + i, str.charCodeAt(i)); }
-  ws(0, "RIFF"); v.setUint32(4, bytes - 8, true); ws(8, "WAVE"); ws(12, "fmt "); v.setUint32(16, 16, true);
-  v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, sr, true); v.setUint32(28, sr * 2, true);
-  v.setUint16(32, 2, true); v.setUint16(34, 16, true); ws(36, "data"); v.setUint32(40, n * 2, true);
-  for (let i = 0; i < n; i++) { let s = Math.max(-1, Math.min(1, samples[i])); v.setInt16(44 + i * 2, s < 0 ? s * 0x8000 : s * 0x7FFF, true); }
-  return new Blob([buf], { type: "audio/wav" });
-}
 function playAudioBlobWebAudio(blob, run, chunkText, chunkIndex, chunkTotal) {
   // Primary path: decode the voice blob in an AudioContext resumed
   // immediately before each chunk play (not only at tap time), then
@@ -625,66 +616,60 @@ function playAudioBlob(blob, run, chunkText, chunkIndex, chunkTotal) {
   });
 }
 
-/* ---- Voice playback, sanoTTS ENGINE ----
-   sanoTTS (Ampixa, GPL-3.0): a tiny neural TTS family, 294k-2.3M params,
-   custom Emscripten WASM (NOT ONNX Runtime, NOT threaded ORT) + bundled
-   espeak-ng phonemizer. This is why it may avoid the failure that killed
-   Piper and Kitten: neither engine ever loads ort-wasm-simd-threaded.jsep.mjs,
-   and GitHub Pages cannot set COOP/COEP, which threaded WASM needs for
-   SharedArrayBuffer. WASM runtime ~2.7 MB uncompressed (~700 KB gzipped
-   over the wire per the project README).
-   Voice: hfc, English, gender undocumented — ear-judgement test only, do NOT label male
-   (SCOREQ 4.13 / UTMOS 4.10 in the project README), ~3 MB fp16 / 5.6 MB fp32.
-   This variant: hfc, lengthScale 1.50 overrides the voice's
-   default speaking rate (longer phoneme durations), per the sanotts-web API.
-   HONEST FLAG: sanoTTS publishes NO documented male English voice.
-   kristin is female-named, hfc/heart/heart-nano gender is undocumented
-   in the README/demo. This build therefore does NOT meet Evan's
-   "male voice, because it's Tiny Tim" requirement as documented; it is a
-   technical proof that a non-ONNX engine can speak at all. Do NOT relabel
-   hfc as male. Parent/Evan must decide whether to accept hfc
-   unlabelled, or reject sanoTTS on voice grounds.
-   API (sanotts-web npm README): SanoTTS.load() (assetBase defaults to the
-   hosted demo https://ampixa.github.io/sanoTTS/), tts.synthesize(text,
-   {voice, lengthScale}) -> {samples: Float32Array, sampleRate, phonemeCount, elapsedMs},
-   tts.loadVoice(key) to pre-download. Samples are converted here to a WAV
-   Blob and played through the existing WebAudio/DOM playback + diagnostics,
-   so a failure is visible, not silent. No speechSynthesis substitution.
-   First tap downloads the WASM runtime + hfc voice once, then caches. */
-const SANO_VOICE = "hfc";
-const SANO_LENGTH_SCALE = 1.50;
-const SANO_SOURCES = ["https://cdn.jsdelivr.net/npm/sanotts-web@0.3.0/+esm", "https://esm.sh/sanotts-web@0.3.0"];
-let sanoPromise = null, sanoTts = null;
-function loadVoiceEngine() {
-  if (sanoTts) return Promise.resolve(sanoTts);
-  if (!sanoPromise) {
-    const failures = [];
-    function trySource(i) {
-      if (i >= SANO_SOURCES.length) return Promise.reject(new Error("the sanoTTS voice library failed to load \u2014 " + failures.join(" \u00b7 ")));
-      const url = SANO_SOURCES[i];
-      return withTimeout(Promise.resolve().then(function () { return import(url); }), 60000, "sanoTTS library import (" + url + ")")
-        .then(function (mod) {
-          const SanoTTS = mod && (mod.SanoTTS || (mod.default && mod.default.SanoTTS));
-          if (!SanoTTS || typeof SanoTTS.load !== "function") throw new Error("the module loaded but exposed no SanoTTS.load function");
-          return withTimeout(Promise.resolve().then(function () { return SanoTTS.load(); }), 300000, "sanoTTS runtime load").then(function (tts) {
-            if (!tts || typeof tts.synthesize !== "function") throw new Error("sanoTTS loaded but exposed no synthesize function");
-            if (typeof tts.loadVoice === "function") {
-              return withTimeout(Promise.resolve().then(function () { return tts.loadVoice(SANO_VOICE); }), 300000, "sanoTTS voice download").then(function () { return tts; });
-            }
-            return tts;
-          });
-        })
-        .catch(function (err) { failures.push(url + " \u2192 " + (err && err.message ? err.message : err)); return trySource(i + 1); });
-    }
-    sanoPromise = trySource(0).then(function (tts) { sanoTts = tts; return tts; });
-    sanoPromise.catch(function () { if (sanoPromise) sanoPromise = null; });
-  }
-  return sanoPromise;
+/* ---- Voice playback, Kokoro TTS via DeepInfra ----
+   Primary: POST each chunk to the chat Worker's /v1/audio/speech route,
+   which calls DeepInfra hexgrad/Kokoro-82M (voice am_michael, American
+   male) with the server-side key. No key in this page, no model download.
+   Fallback: if Kokoro fails for a chunk, the remaining text is spoken
+   with the browser's built-in speechSynthesis voice instead, so Listen
+   never goes silent. Audio plays through the existing WebAudio/DOM
+   playback chain. */
+const TTS_URL = "https://echo-chat-llama-proxy.evan996.workers.dev/v1/audio/speech";
+function fetchKokoroAudio(text) {
+  return withTimeout(fetch(TTS_URL, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ text: text })
+  }), 30000, "Kokoro voice request").then(function (res) {
+    if (!res.ok) throw new Error("Kokoro voice service returned " + res.status);
+    return res.blob();
+  }).then(function (blob) {
+    if (!blob || blob.size < 500) throw new Error("Kokoro returned no usable audio");
+    return blob;
+  });
 }
-function generateWithTimeout(tts, text, ms) {
-  return withTimeout(Promise.resolve().then(function () { return tts.synthesize(text, { voice: SANO_VOICE, lengthScale: SANO_LENGTH_SCALE }); }), ms, "sanoTTS generate").then(function (out) {
-    if (!out || !out.samples || !out.samples.length) throw new Error("the voice model returned no audio");
-    return wavBlobFromSamples(out.samples, out.sampleRate);
+function pickBrowserVoice() {
+  try {
+    const voices = window.speechSynthesis.getVoices() || [];
+    const en = voices.filter(function (v) { return /^en([-_]|$)/i.test(v.lang || ""); });
+    const maleHint = /(david|daniel|george|james|michael|christopher|eric|guy|male)/i;
+    return en.find(function (v) { return /^en[-_]US/i.test(v.lang || "") && maleHint.test(v.name || ""); })
+      || en.find(function (v) { return maleHint.test(v.name || ""); })
+      || en.find(function (v) { return /^en[-_]US/i.test(v.lang || ""); })
+      || en[0] || null;
+  } catch (e) { return null; }
+}
+function speakWithBrowserVoice(text, run) {
+  return new Promise(function (resolve, reject) {
+    if (!("speechSynthesis" in window) || typeof SpeechSynthesisUtterance === "undefined") {
+      reject(new Error("browser voice is not available"));
+      return;
+    }
+    if (run !== speechRun) { resolve(); return; }
+    const utter = new SpeechSynthesisUtterance(text);
+    const voice = pickBrowserVoice();
+    if (voice) { utter.voice = voice; utter.lang = voice.lang; } else { utter.lang = "en-US"; }
+    utter.rate = 1;
+    let settled = false;
+    function done(ok) { if (!settled) { settled = true; if (ok) resolve(); else reject(new Error("browser voice failed")); } }
+    utter.onstart = function () { setTinyAvatar("talking"); };
+    utter.onend = function () { done(true); };
+    utter.onerror = function (ev) {
+      // cancel()/stopSpeaking surfaces as interrupted/canceled: not a failure.
+      if (run !== speechRun || (ev && (ev.error === "interrupted" || ev.error === "canceled"))) done(true);
+      else done(false);
+    };
+    try { window.speechSynthesis.speak(utter); } catch (e) { done(false); }
   });
 }
 
@@ -719,29 +704,31 @@ function addSpeakButton(bubble, rawText) {
   btn.addEventListener("click", function () {
     unlockAudio(); getAudioCtx(); // must run synchronously inside this tap
     if (activeSpeakBtn === btn) { stopSpeaking(); return; }
-    stopSpeaking(); activeSpeakBtn = btn; btn.classList.add("playing"); btn.textContent = "Loading voice…";
+    stopSpeaking(); activeSpeakBtn = btn; btn.classList.add("playing"); btn.textContent = "Stop";
     const run = speechRun;
-    loadVoiceEngine().then(function (engine) {
-      if (run !== speechRun) return;
-      btn.textContent = "Stop";
-      const chunks = splitForSpeech(clean); let chain = Promise.resolve();
-      chunks.forEach(function (chunk, chunkIndex) {
-        chain = chain.then(function () {
+    const chunks = splitForSpeech(clean);
+    let chain = Promise.resolve();
+    let kokoroFailed = false;
+    chunks.forEach(function (chunk, chunkIndex) {
+      chain = chain.then(function () {
+        if (run !== speechRun) return;
+        if (kokoroFailed) return speakWithBrowserVoice(chunk, run);
+        setVoiceDiag("Generating chunk " + (chunkIndex + 1) + "/" + chunks.length + " with Kokoro\u2026");
+        return fetchKokoroAudio(chunk).then(function (blob) {
           if (run !== speechRun) return;
-          setVoiceDiag("Generating chunk " + (chunkIndex + 1) + "/" + chunks.length + "… started " + fmtTime(new Date()) + ". If this passes 30 seconds it will report generate timed out instead of hanging on Stop.");
-          return generateWithTimeout(engine, chunk, 30000).then(function (blob) {
-            if (run !== speechRun) return;
-            if (!blob) throw new Error("the voice model returned no audio");
-            return playAudioBlob(blob, run, chunk, chunkIndex + 1, chunks.length);
-          });
+          return playAudioBlob(blob, run, chunk, chunkIndex + 1, chunks.length);
+        }).catch(function (err) {
+          if (run !== speechRun) return;
+          kokoroFailed = true;
+          setVoiceDiag("Kokoro voice failed (" + (err && err.message ? err.message : err) + "); falling back to browser voice.");
+          return speakWithBrowserVoice(chunk, run);
         });
       });
-      return chain.then(function () { if (run === speechRun) stopSpeaking(); });
-    }).catch(function (err) {
+    });
+    chain.then(function () { if (run === speechRun) stopSpeaking(); }).catch(function (err) {
       if (run !== speechRun) return;
       stopSpeaking();
-      btn.textContent = "Voice failed — tap to retry"; btn.title = err && err.message ? err.message : String(err);
-      if (/timed out/i.test(err && err.message ? err.message : String(err))) setVoiceDiag("Listen: generate timed out after 30 seconds, so playback stopped instead of hanging on Stop.");
+      btn.textContent = "Voice failed \u2014 tap to retry"; btn.title = err && err.message ? err.message : String(err);
     });
   });
   row.appendChild(btn); bubble.appendChild(row);
