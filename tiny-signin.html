@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://www.gstatic.com; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self' https://www.gstatic.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com; object-src 'none'; base-uri 'self'; form-action 'self';">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://www.gstatic.com; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self' https://www.gstatic.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://tiny-tim-e6f1e.firebaseapp.com; frame-src https://tiny-tim-e6f1e.firebaseapp.com https://accounts.google.com; object-src 'none'; base-uri 'self'; form-action 'self';">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Tiny Tim — Sign in</title>
 <style>
@@ -38,8 +38,8 @@
 </head>
 <body>
 <div class="wrap">
-  <h1>Tiny Tim <span class="gold">— Sign in</span></h1>
-  <p class="sub">Sign in to start a fresh chat. Every sign-in starts fresh — no conversation memory. As the owner, I don't store or see your pictures or conversations after the chat ends.</p>
+  <h1>Tiny Tim <span class="gold" id="modeHeading">— Sign in</span></h1>
+  <p class="sub" id="modeSub">Sign in to start a fresh chat. Every sign-in starts fresh — no conversation memory. As the owner, I don't store or see your pictures or conversations after the chat ends.</p>
 
   <div class="card" id="authCard">
     <div class="msg warn show" id="stagingNote">Sign in to Tiny Tim. Every sign-in starts fresh — no conversation memory.</div>
@@ -53,6 +53,7 @@
         <button type="button" class="linkbtn" id="togglePassword">Show password</button>
         <button type="button" class="linkbtn" id="toggleMode">New here? Sign up</button>
       </div>
+      <p class="note hidden" id="passwordHint">Password must be at least 12 characters, with an uppercase letter, a lowercase letter, a number, and a special character.</p>
       <button type="submit" class="primary" id="submitBtn">Sign in</button>
       <div class="row" style="margin-top:12px;justify-content:center"><button type="button" class="linkbtn" id="forgotBtn">Forgot password?</button></div>
     </form>
@@ -75,7 +76,7 @@
 
 <script type="module">
 import { initializeApp } from "firebase-app";
-import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, signInWithPopup, GoogleAuthProvider, signOut, onAuthStateChanged, sendPasswordResetEmail } from "firebase-auth";
+import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, signInWithPopup, signInWithRedirect, getRedirectResult, GoogleAuthProvider, signOut, onAuthStateChanged, sendPasswordResetEmail } from "firebase-auth";
 
 // ---- Tiny Tim Firebase web config (project tiny-tim-e6f1e) ----
 var FIREBASE_CONFIG = {
@@ -108,6 +109,10 @@ function friendlyAuthError(e, signingUp) {
   if (code === "auth/weak-password") return "Password must be at least 12 characters, with an uppercase letter, a lowercase letter, a number, and a special character.";
   if (code === "auth/network-request-failed") return "Network problem. Check your connection and try again.";
   if (code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request") return "Google sign-in was closed before it finished. Try again when you're ready.";
+  if (code === "auth/unauthorized-domain") return "Google sign-in is not enabled for this website address yet. Please use email sign-in for now.";
+  if (code === "auth/operation-not-allowed") return "Google sign-in is not enabled yet. Please use email sign-in for now.";
+  if (code === "auth/popup-blocked") return "Your browser blocked the Google window. Please try again.";
+  if (code === "auth/account-exists-with-different-credential") return "That email already has an account. Sign in with email and password instead.";
   // Deliberately no distinction between unknown email / wrong password /
   // existing account: the exact reason must not leak whether an account exists.
   return signingUp ? "Couldn't create the account. Please try again." : "Sign-in failed. Check your email and password and try again.";
@@ -153,10 +158,18 @@ document.getElementById("togglePassword").addEventListener("click", function () 
   this.textContent = showing ? "Show password" : "Hide password";
 });
 
+function clearMessages(){errorMsg.classList.remove("show");errorMsg.textContent="";successMsg.classList.remove("show");successMsg.textContent="";}
 document.getElementById("toggleMode").addEventListener("click", function () {
   isSignUp = !isSignUp;
+  clearMessages();
   submitBtn.textContent = isSignUp ? "Sign up" : "Sign in";
   this.textContent = isSignUp ? "Already have an account? Sign in" : "New here? Sign up";
+  document.getElementById("modeHeading").textContent = isSignUp ? "\u2014 Sign up" : "\u2014 Sign in";
+  document.title = isSignUp ? "Tiny Tim \u2014 Sign up" : "Tiny Tim \u2014 Sign in";
+  document.getElementById("modeSub").textContent = isSignUp ? "Create an account to start a fresh chat. Every sign-in starts fresh \u2014 no conversation memory. As the owner, I don't store or see your pictures or conversations after the chat ends." : "Sign in to start a fresh chat. Every sign-in starts fresh \u2014 no conversation memory. As the owner, I don't store or see your pictures or conversations after the chat ends.";
+  document.getElementById("stagingNote").textContent = isSignUp ? "Create your Tiny Tim account. Every sign-in starts fresh \u2014 no conversation memory." : "Sign in to Tiny Tim. Every sign-in starts fresh \u2014 no conversation memory.";
+  document.getElementById("passwordHint").classList.toggle("hidden", !isSignUp);
+  document.getElementById("password").setAttribute("autocomplete", isSignUp ? "new-password" : "current-password");
 });
 
 function validPassword(pw) {
@@ -189,12 +202,24 @@ document.getElementById("forgotBtn").addEventListener("click", function () {
   });
 });
 
+if (auth) {
+  getRedirectResult(auth).then(function (cred) {
+    if (cred && cred.user) { showSuccess("Signed in as " + cred.user.email + "."); }
+  }).catch(function (e) { showError(friendlyAuthError(e, false)); });
+}
 document.getElementById("googleBtn").addEventListener("click", function () {
   if (isPlaceholder || !auth || !provider) { showError(configMissingMessage()); return; }
+  clearMessages();
   signInWithPopup(auth, provider).then(function (cred) {
     showSuccess("Signed in as " + cred.user.email + ".");
   }).catch(function (e) {
-    showError("Google sign-in failed. Please try again.");
+    var code = (e && e.code) || "";
+    if (code === "auth/popup-blocked" || code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request" || code === "auth/internal-error") {
+      // In-app browsers (e.g. Instagram) often block popups; redirect flow works there.
+      signInWithRedirect(auth, provider).catch(function (e2) { showError(friendlyAuthError(e2, false)); });
+      return;
+    }
+    showError(friendlyAuthError(e, false));
   });
 });
 

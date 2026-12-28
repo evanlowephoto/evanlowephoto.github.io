@@ -181,7 +181,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Ar
 <div class="top-menu" id="topMenu" hidden>
 <button type="button" id="menuNewChat">New chat</button>
 <button type="button" id="menuSignIn">Sign in</button>
-<button type="button" id="menuSignOut">Sign out</button>
+<button type="button" id="menuSignOut" hidden>Sign out</button>
 </div>
 <div class="phone-shell" role="main" aria-label="Chat with Tiny Tim">
     <div class="chat-header">
@@ -999,6 +999,8 @@ try {
   var auth = getAuth(app);
   window.__tinySignOut = function () { signOut(auth).catch(function () {}); };
   onAuthStateChanged(auth, function (user) {
+    var _si=document.getElementById("menuSignIn"), _so=document.getElementById("menuSignOut");
+    if(_si)_si.hidden=!!user; if(_so)_so.hidden=!user;
     gateFirebaseUser = user || null;
     gateUser = user ? { uid: user.uid, email: user.email } : null;
     gateAuthReady = true;
