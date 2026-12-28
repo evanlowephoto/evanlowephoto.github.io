@@ -692,7 +692,7 @@ function gateRefreshBar() {
 }
 function gateSignInBubble() {
   if (gateUser) { addBubble("in", "<p>You have reached your daily limit of " + GATE_LIMIT + " chats after sign-in.</p>"); }
-  else { addBubble("in", "<p>You have used " + GATE_LIMIT + " chats today. <a href=\"tiny-signin.html\" style=\"color:var(--blue)\">Sign in to get another " + GATE_LIMIT + " chats a day</a></p>"); }
+  else { addBubble("in", "<p>You have used " + GATE_LIMIT + " chats today. <a href=\"tiny-signin.html?v=20261228b\" style=\"color:var(--blue)\">Sign in to get another " + GATE_LIMIT + " chats a day</a></p>"); }
 }
 var gatePromptShown = false;
 function gateBlockMessage() {
@@ -973,9 +973,9 @@ document.addEventListener("click",function(e){if(!menu.hidden&&e.target!==btn&&!
 var nc=document.getElementById("menuNewChat");
 if(nc){nc.addEventListener("click",function(){menu.hidden=true;var m=document.getElementById("messages");if(m){m.innerHTML="";}try{addBubble("in",md("Hi, I'm Tiny Tim. I'm here to help you identify wildlife in your pictures. Feel free to ask me anything, or attach a picture or a file and I'll take a look."));}catch(e){}});}
 var si=document.getElementById("menuSignIn");
-if(si){si.addEventListener("click",function(){window.location.href="tiny-signin.html";});}
+if(si){si.addEventListener("click",function(){window.location.href="tiny-signin.html?v=20261228b";});}
 var so=document.getElementById("menuSignOut");
-if(so){so.addEventListener("click",function(){try{window.__tinySignOut&&window.__tinySignOut();}catch(e){}setTimeout(function(){window.location.href="tiny-signin.html";},300);});}
+if(so){so.addEventListener("click",function(){try{window.__tinySignOut&&window.__tinySignOut();}catch(e){}setTimeout(function(){window.location.href="tiny-signin.html?v=20261228b";},300);});}
 var gb=document.getElementById("gateBar"), comp=document.querySelector(".composer");
 if(gb&&comp&&gb.parentNode!==comp.parentNode){comp.parentNode.insertBefore(gb,comp);}
 setInterval(function(){var a=document.getElementById("agentStatus"),t=document.getElementById("statusText");if(a&&t&&a.textContent!==t.textContent){a.textContent=t.textContent;}},500);

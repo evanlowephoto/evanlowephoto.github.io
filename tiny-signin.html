@@ -231,7 +231,7 @@ if (auth) {
     } catch (err) { pending = false; }
     if (cred && cred.user) {
       showSuccess("Signed in as " + cred.user.email + ". Taking you to chat\u2026");
-      window.location.replace("chat.html");
+      window.location.replace("chat.html?v=20261228b");
     } else if (pending) {
       // We left for Google and came back with no user and no error: the
       // cross-site auth handler's storage was partitioned/blocked, or the
@@ -265,7 +265,7 @@ document.getElementById("googleBtn").addEventListener("click", function () {
 });
 
 document.getElementById("continueBtn").addEventListener("click", function () {
-  window.location.href = "chat.html";
+  window.location.href = "chat.html?v=20261228b";
 });
 
 document.getElementById("signOutBtn").addEventListener("click", function () {
