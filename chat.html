@@ -194,6 +194,8 @@ body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Ar
 #input{min-height:44px}
 .speak-btn{min-height:44px;padding:8px 14px}
 .top-menu button{min-height:44px}
+.top-menu label{display:block;color:#fff;font-size:13px;padding:8px 12px 2px}
+.top-menu select{display:block;width:calc(100% - 24px);min-height:44px;margin:4px 12px 8px;border-radius:8px;font:inherit}
 .attach-menu{bottom:70px}
 .attach-menu button{min-height:44px;min-width:44px}
 .thumb{overflow:visible}
@@ -335,6 +337,14 @@ body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Ar
   <button type="button" class="top-menu-btn" id="topMenuBtn" title="Menu" aria-label="Menu">&#x2630;</button>
 <div class="top-menu" id="topMenu" hidden>
 <button type="button" id="menuNewChat">New chat</button>
+<label for="voiceSelect">Tiny Tim voice</label>
+<select id="voiceSelect" aria-label="Tiny Tim voice">
+<option value="af_heart">Heart — best quality</option>
+<option value="af_bella">Bella — expressive</option>
+<option value="am_fenrir">Fenrir — male</option>
+<option value="am_puck">Puck — male</option>
+<option value="am_michael">Michael — male</option>
+</select>
 <button type="button" id="menuSignIn">Sign in</button>
 <button type="button" id="menuSignOut" hidden>Sign out</button>
 </div>
@@ -521,7 +531,7 @@ function stopSpeaking() {
   try { if (currentTone) { try { currentTone.stop(); } catch (e) {} currentTone = null; } } catch (e) {}
   const a = getVoiceAudio(); if (a) { try { a.pause(); } catch (e) {} }
   if (currentAudioUrl) { try { URL.revokeObjectURL(currentAudioUrl); } catch (e) {} currentAudioUrl = ""; }
-  if (activeSpeakBtn) { activeSpeakBtn.textContent = "Tap here to listen"; activeSpeakBtn.classList.remove("playing"); activeSpeakBtn = null; }
+  if (activeSpeakBtn) { activeSpeakBtn.textContent = "Tap here to listen to whole chat"; activeSpeakBtn.classList.remove("playing"); activeSpeakBtn = null; }
   setTinyAvatar("normal");
 }
 function fmtTime(d) {
@@ -618,18 +628,29 @@ function playAudioBlob(blob, run, chunkText, chunkIndex, chunkTotal) {
 
 /* ---- Voice playback, Kokoro TTS via DeepInfra ----
    Primary: POST each chunk to the chat Worker's /v1/audio/speech route,
-   which calls DeepInfra hexgrad/Kokoro-82M (voice am_michael, American
-   male) with the server-side key. No key in this page, no model download.
+   which calls DeepInfra hexgrad/Kokoro-82M with the server-side key.
+   Default voice af_heart (official grade A, vs am_michael C+); the
+   menu picker offers Bella (A-) and the top male voices Fenrir/Puck/
+   Michael (all C+), allowlisted again in the Worker. No key in this page, no model download.
    Fallback: if Kokoro fails for a chunk, the remaining text is spoken
    with the browser's built-in speechSynthesis voice instead, so Listen
    never goes silent. Audio plays through the existing WebAudio/DOM
    playback chain. */
 const TTS_URL = "https://echo-chat-llama-proxy.evan996.workers.dev/v1/audio/speech";
+const KOKORO_VOICES = ["af_heart", "af_bella", "am_fenrir", "am_puck", "am_michael"];
+function selectedKokoroVoice() {
+  const sel = document.getElementById("voiceSelect");
+  let v = sel ? sel.value : "";
+  if (!KOKORO_VOICES.includes(v)) {
+    try { v = localStorage.getItem("tinyTimVoice") || ""; } catch (e) { v = ""; }
+  }
+  return KOKORO_VOICES.includes(v) ? v : "af_heart";
+}
 function fetchKokoroAudio(text) {
   return withTimeout(fetch(TTS_URL, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ text: text })
+    body: JSON.stringify({ text: text, voice: selectedKokoroVoice() })
   }), 30000, "Kokoro voice request").then(function (res) {
     if (!res.ok) throw new Error("Kokoro voice service returned " + res.status);
     return res.blob();
@@ -642,7 +663,8 @@ function pickBrowserVoice() {
   try {
     const voices = window.speechSynthesis.getVoices() || [];
     const en = voices.filter(function (v) { return /^en([-_]|$)/i.test(v.lang || ""); });
-    const maleHint = /(david|daniel|george|james|michael|christopher|eric|guy|male)/i;
+    const female = selectedKokoroVoice().charAt(1) === "f";
+    const maleHint = female ? /(zira|samantha|aria|jenny|emma|joanna|salli|female)/i : /(david|daniel|george|james|michael|christopher|eric|guy|male)/i;
     return en.find(function (v) { return /^en[-_]US/i.test(v.lang || "") && maleHint.test(v.name || ""); })
       || en.find(function (v) { return maleHint.test(v.name || ""); })
       || en.find(function (v) { return /^en[-_]US/i.test(v.lang || ""); })
@@ -689,24 +711,51 @@ function splitForSpeech(text) {
   const parts = []; let cur = "";
   const sentences = String(text).match(/[^.!?]+[.!?]*\s*/g) || [String(text)];
   sentences.forEach(function (sent) {
-    if (cur && (cur + " " + sent).trim().length > 240) { parts.push(cur.trim()); cur = sent; }
-    else cur = cur ? cur + " " + sent : sent;
+    // A single long sentence must still chunk under the Worker cap.
+    const pieces = [];
+    let rest = sent.trim();
+    while (rest.length > 240) {
+      let cut = rest.lastIndexOf(" ", 240);
+      if (cut < 80) cut = 240;
+      pieces.push(rest.slice(0, cut).trim()); rest = rest.slice(cut).trim();
+    }
+    if (rest) pieces.push(rest);
+    pieces.forEach(function (piece) {
+      if (cur && (cur + " " + piece).length > 240) { parts.push(cur.trim()); cur = piece; }
+      else cur = cur ? cur + " " + piece : piece;
+    });
   });
   if (cur.trim()) parts.push(cur.trim());
   return parts.length ? parts : [String(text)];
 }
+function wholeChatText(fallbackText) {
+  // Listen reads the WHOLE visible chat in order (Evan, 2026-12-28),
+  // not just the bubble the button sits in. Speaker labels keep the
+  // turns straight; speak buttons themselves are excluded.
+  const parts = [];
+  messagesEl.querySelectorAll(".msg, .pic-bubble").forEach(function (node) {
+    const clone = node.cloneNode(true);
+    clone.querySelectorAll(".speak-row").forEach(function (r) { r.remove(); });
+    const text = cleanForSpeech(clone.textContent || "");
+    if (node.classList.contains("pic-bubble")) {
+      parts.push("You attached a picture" + (text ? ": " + text : "") + ".");
+    } else if (text) {
+      parts.push((node.classList.contains("out") ? "You said: " : "Tiny Tim said: ") + text);
+    }
+  });
+  return parts.join(" ") || cleanForSpeech(fallbackText);
+}
 function addSpeakButton(bubble, rawText) {
-  const clean = cleanForSpeech(rawText);
-  if (!clean) return;
+  if (!cleanForSpeech(rawText)) return;
   const row = document.createElement("div"); row.className = "speak-row";
   const btn = document.createElement("button"); btn.type = "button"; btn.className = "speak-btn";
-  btn.textContent = "Tap here to listen"; btn.setAttribute("aria-label", "Tap here to listen");
+  btn.textContent = "Tap here to listen to whole chat"; btn.setAttribute("aria-label", "Tap here to listen to whole chat");
   btn.addEventListener("click", function () {
     unlockAudio(); getAudioCtx(); // must run synchronously inside this tap
     if (activeSpeakBtn === btn) { stopSpeaking(); return; }
     stopSpeaking(); activeSpeakBtn = btn; btn.classList.add("playing"); btn.textContent = "Stop";
     const run = speechRun;
-    const chunks = splitForSpeech(clean);
+    const chunks = splitForSpeech(wholeChatText(rawText));
     let chain = Promise.resolve();
     let kokoroFailed = false;
     chunks.forEach(function (chunk, chunkIndex) {
@@ -1109,11 +1158,14 @@ sendBtn.addEventListener("click", send);
 </script>
 <script>
 (function(){
+var voiceSel=document.getElementById("voiceSelect");
+if(voiceSel){try{var savedVoice=localStorage.getItem("tinyTimVoice");if(savedVoice&&KOKORO_VOICES.includes(savedVoice))voiceSel.value=savedVoice;}catch(e){}
+voiceSel.addEventListener("change",function(){try{localStorage.setItem("tinyTimVoice",voiceSel.value);}catch(e){}});}
 var btn=document.getElementById("topMenuBtn"), menu=document.getElementById("topMenu");
 if(btn&&menu){btn.addEventListener("click",function(){menu.hidden=!menu.hidden;});
 document.addEventListener("click",function(e){if(!menu.hidden&&e.target!==btn&&!menu.contains(e.target)){menu.hidden=true;}});}
 var nc=document.getElementById("menuNewChat");
-if(nc){nc.addEventListener("click",function(){menu.hidden=true;var m=document.getElementById("messages");if(m){m.innerHTML="";}try{addBubble("in",md("Hi, I'm Tiny Tim. I'm here to help you identify wildlife in your pictures. Feel free to ask me anything, or attach a picture or a file and I'll take a look."));}catch(e){}});}
+if(nc){nc.addEventListener("click",function(){menu.hidden=true;var m=document.getElementById("messages");if(m){m.innerHTML="";}try{addSpeakButton(addBubble("in",md("Hi, I'm Tiny Tim. I'm here to help you identify wildlife in your pictures. Feel free to ask me anything, or attach a picture or a file and I'll take a look.")), "Hi, I'm Tiny Tim. I'm here to help you identify wildlife in your pictures. Feel free to ask me anything, or attach a picture or a file and I'll take a look.");}catch(e){}});}
 var si=document.getElementById("menuSignIn");
 if(si){si.addEventListener("click",function(){window.location.href="tiny-signin.html?v=20261228c";});}
 var so=document.getElementById("menuSignOut");
