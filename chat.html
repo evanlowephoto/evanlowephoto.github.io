@@ -351,11 +351,8 @@ body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Ar
 <button type="button" id="menuNewChat">New chat</button>
 <label for="voiceSelect">Tiny Tim voice</label>
 <select id="voiceSelect" aria-label="Tiny Tim voice">
-<option value="af_heart">Heart — best quality</option>
-<option value="af_bella">Bella — expressive</option>
-<option value="am_fenrir">Fenrir — male</option>
-<option value="am_puck">Puck — male</option>
-<option value="am_michael">Michael — male</option>
+<option value="am_fenrir" selected>Fenrir — Tiny Tim</option>
+<option value="af_heart">Heart — backup</option>
 </select>
 <button type="button" id="menuSignIn">Sign in</button>
 <button type="button" id="menuSignOut" hidden>Sign out</button>
@@ -636,22 +633,22 @@ function playAudioBlobDom(blob) {
 /* ---- Voice playback, Kokoro TTS via DeepInfra ----
    Primary: POST each chunk to the chat Worker's /v1/audio/speech route,
    which calls DeepInfra hexgrad/Kokoro-82M with the server-side key.
-   Default voice af_heart (official grade A, vs am_michael C+); the
-   menu picker offers Bella (A-) and the top male voices Fenrir/Puck/
-   Michael (all C+), allowlisted again in the Worker. No key in this page, no model download.
+   Default voice am_fenrir (Tiny Tim, Evan's pick 2026-12-28); the
+   menu picker offers only Heart (af_heart) as backup, allowlisted
+   again in the Worker. No key in this page, no model download.
    Fallback: if Kokoro fails for a chunk, the remaining text is spoken
    with the browser's built-in speechSynthesis voice instead, so Listen
    never goes silent. Audio plays through the existing WebAudio/DOM
    playback chain. */
 const TTS_URL = "https://echo-chat-llama-proxy.evan996.workers.dev/v1/audio/speech";
-const KOKORO_VOICES = ["af_heart", "af_bella", "am_fenrir", "am_puck", "am_michael"];
+const KOKORO_VOICES = ["am_fenrir", "af_heart"];
 function selectedKokoroVoice() {
   const sel = document.getElementById("voiceSelect");
   let v = sel ? sel.value : "";
   if (!KOKORO_VOICES.includes(v)) {
     try { v = localStorage.getItem("tinyTimVoice") || ""; } catch (e) { v = ""; }
   }
-  return KOKORO_VOICES.includes(v) ? v : "af_heart";
+  return KOKORO_VOICES.includes(v) ? v : "am_fenrir";
 }
 function fetchKokoroAudio(text) {
   return withTimeout(fetch(TTS_URL, {
