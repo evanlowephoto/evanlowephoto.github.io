@@ -2,12 +2,12 @@
 <html lang="en">
 <head>
 <style>
-#tt-bubble{position:fixed;right:20px;bottom:20px;z-index:9999;display:flex;flex-direction:column;align-items:flex-end;gap:10px}
+#tt-bubble{position:fixed;right:calc(20px + env(safe-area-inset-right,0px));bottom:calc(20px + env(safe-area-inset-bottom,0px));z-index:9999;display:flex;flex-direction:column;align-items:flex-end;gap:10px}
   #tt-launch{width:40px;height:40px;border-radius:50%;border:2px solid #fff;background:#a56e00;padding:0;cursor:pointer;box-shadow:0 6px 20px rgba(0,0,0,.35);overflow:hidden}
   #tt-launch img{width:100%;height:100%;object-fit:cover;display:block}
   #tt-teaser{position:relative;max-width:260px;background:#fff;color:#121411;border-radius:14px;padding:12px 36px 12px 14px;box-shadow:0 6px 20px rgba(0,0,0,.3);font-size:15px;line-height:1.45}
   #tt-teaser button{position:absolute;top:6px;right:8px;width:28px;height:28px;padding:0;background:none;border:none;font-size:18px;line-height:1;cursor:pointer;color:#5d625a}
-  #tt-panel{display:none;width:min(300px,calc(100vw - 32px));height:380px;max-height:60vh;background:#fff;color:#121411;border-radius:16px;box-shadow:0 10px 30px rgba(0,0,0,.35);overflow:hidden;flex-direction:column}
+  #tt-panel{display:none;width:min(300px,calc(100vw - 32px));height:380px;max-height:min(60vh,calc(100vh - 110px));max-height:min(60dvh,calc(100dvh - 110px));background:#fff;color:#121411;border-radius:16px;box-shadow:0 10px 30px rgba(0,0,0,.35);overflow:hidden;flex-direction:column}
   #tt-panel.open{display:flex}
   #tt-panel-head{display:flex;align-items:center;gap:10px;background:#121411;color:#fff;padding:12px 14px}
   #tt-panel-head img{width:40px;height:40px;border-radius:50%;object-fit:cover}
@@ -21,7 +21,7 @@
   .tt-sys{background:#fff3cd;border:1px solid #e6c87a;align-self:stretch;text-align:center;font-size:14px}
   .tt-err{background:#fdecea;border:1px solid #e6a0a0;align-self:stretch}
   #tt-form{display:flex;gap:8px;padding:10px;border-top:1px solid #e2e0d8;background:#fff}
-  #tt-input{flex:1;min-width:0;padding:10px 12px;border:1px solid #cfd1c9;border-radius:20px;font:inherit;font-size:15px}
+  #tt-input{flex:1;min-width:0;padding:10px 12px;border:1px solid #cfd1c9;border-radius:20px;font:inherit;font-size:16px}
   #tt-send{padding:10px 16px;border:none;border-radius:20px;background:#a56e00;color:#fff;font-weight:700;cursor:pointer}
   #tt-send:disabled,#tt-input:disabled{opacity:.45;cursor:not-allowed}
   #tt-foot{padding:6px 12px 10px;background:#fff;font-size:12px;color:#5d625a;display:flex;justify-content:space-between;gap:8px}
@@ -29,12 +29,16 @@
    (body.android-fix, set by the inline script after the body tag).
    iOS gets NO change at all from this block. */
 @media (max-width:480px){
-  body.android-fix #tt-bubble{right:12px;bottom:12px}
+  body.android-fix #tt-bubble{right:calc(12px + env(safe-area-inset-right,0px));bottom:calc(12px + env(safe-area-inset-bottom,0px))}
   body.android-fix #tt-launch{width:60px;height:60px}
   body.android-fix #tt-panel{width:min(300px,calc(100vw - 24px))}
   body.android-fix #tt-panel-head{padding:14px}
   body.android-fix #tt-panel-head img{width:56px;height:56px}
 }
+
+/* RESPONSIVE SCALING 2026-12-28 */
+html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
+@media (max-width:480px){#tt-teaser{max-width:min(260px,calc(100vw - 104px))}}
 </style>
   <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self' https://echo-chat-llama-proxy.evan996.workers.dev https://erl-print-orders.evan996.workers.dev https://erl-visitor-counter.evan996.workers.dev; object-src 'none'; base-uri 'self'; form-action 'self';">
@@ -220,7 +224,7 @@ footer{border-top:1px solid var(--line)}
       .about-bio{margin-top:28px;font-size:28px}.rule{grid-template-columns:52px minmax(0,1fr);padding:24px 0}.prints{grid-template-columns:1fr;gap:44px}.prints-intro{margin-top:18px}.price-row{padding:20px 0}
       .footer-inner{align-items:start;flex-direction:column}.copyright{text-align:left}
     }
-    @media(max-width:420px){.navlinks{gap:12px;font-size:10px}.hero-note{font-size:12px}.section-head{grid-template-columns:1fr}.section-count{padding:0}}
+    @media(max-width:420px){.navlinks{gap:10px;font-size:11px}.hero-note{font-size:12px}.section-head{grid-template-columns:1fr}.section-count{padding:0}}
     @media(prefers-reduced-motion:reduce){html,.gallery-viewport{scroll-behavior:auto}.collection img,.elite img,.gallery-progress span{transition:none}}
     /* ---- Per-photo print purchase (2026-11-19) ---- */
     .print-buy-btn{display:inline-block;margin-top:10px;padding:12px 20px;min-height:44px;border:1px solid var(--gold-bright);border-radius:999px;background:transparent;color:var(--gold-bright);font-size:12px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;cursor:pointer;white-space:nowrap}

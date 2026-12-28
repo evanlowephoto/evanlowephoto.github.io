@@ -3,13 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://www.gstatic.com https://apis.google.com; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self' https://erl-print-orders.evan996.workers.dev https://www.gstatic.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com; frame-src 'self' https://accounts.google.com https://apis.google.com; object-src 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com;">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Tiny Tim — Sign in</title>
 <style>
   :root { color-scheme: dark; }
   * { box-sizing: border-box; }
   body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: #111; color: #f5f5f5; }
-  .wrap { max-width: 420px; margin: 0 auto; padding: 28px 20px 40px; }
+  html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+  .wrap { max-width: 420px; margin: 0 auto; padding: 28px max(20px, env(safe-area-inset-right)) calc(40px + env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left)); }
   h1 { font-size: 26px; margin: 8px 0 6px; }
   .gold { color: #e8c15a; }
   .sub { color: #ccc; line-height: 1.5; font-size: 15px; }
