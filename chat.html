@@ -526,35 +526,21 @@ function startKeepAlive(ctx) {
   } catch (e) {}
 }
 function unlockAudio() {
-  const ctx = getAudioCtx();
-  if (ctx) {
-    // Unlock inside the tap: resume + a silent buffer + keep-alive.
-    // Do NOT also play/pause the DOM <audio> element: on iOS that
-    // churns the shared audio session and can interrupt WebAudio.
-    try {
-      const pr = ctx.resume(); if (pr && pr.catch) pr.catch(function () {});
-      const src = ctx.createBufferSource();
-      src.buffer = ctx.createBuffer(1, 1, 22050);
-      src.connect(ctx.destination); src.start();
-    } catch (e) {}
-    startKeepAlive(ctx);
-    try {
-      const a = getVoiceAudio();
-      if (a && a.paused) {
-        if (!silentWavUrl) silentWavUrl = makeSilentWavUrl();
-        a.src = silentWavUrl;
-        const pr = a.play();
-        if (pr && pr.then) pr.then(function(){try{a.pause();a.currentTime=0;}catch(e){}}).catch(function(){});
-      }
-    } catch (e) {}
-    return;
-  }
+  // Unlock ONLY the DOM <audio> element inside the tap. No
+  // AudioContext, no keep-alive oscillator: Listen now plays one
+  // server-concatenated MP3 through this element. The silent-WAV
+  // pause is guarded by src identity -- the old unguarded pause
+  // could resolve late, after the real MP3 src was set, and pause
+  // playback about a second in (Evan's iPhone, every browser).
   try {
     const a = getVoiceAudio(); if (!a) return;
     if (!silentWavUrl) silentWavUrl = makeSilentWavUrl();
     a.src = silentWavUrl;
+    const unlockSrc = a.src;
     const pr = a.play();
-    if (pr && pr.then) pr.then(function () { try { a.pause(); a.currentTime = 0; } catch (e) {} }).catch(function () {});
+    if (pr && pr.then) pr.then(function () {
+      try { if (a.src === unlockSrc) { a.pause(); a.currentTime = 0; } } catch (e) {}
+    }).catch(function () {});
   } catch (e) {}
 }
 function stopSpeaking() {
@@ -654,7 +640,7 @@ function fetchKokoroAudio(text) {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ text: text, voice: selectedKokoroVoice() })
-  }), 30000, "Kokoro voice request").then(function (res) {
+  }), 120000, "Kokoro voice request").then(function (res) {
     if (!res.ok) throw new Error("Kokoro voice service returned " + res.status);
     return res.blob();
   }).then(function (blob) {
@@ -749,76 +735,34 @@ function wholeChatText(fallbackText) {
   return parts.join(" ") || cleanForSpeech(fallbackText);
 }
 
-function concatBuffersToWav(buffers) {
-  const channels = Math.max.apply(null, buffers.map(function(b){return b.numberOfChannels;}));
-  const sampleRate = buffers[0].sampleRate;
-  const length = buffers.reduce(function(n,b){return n+b.length;},0);
-  const bytes = 44 + length * channels * 2;
-  const out = new ArrayBuffer(bytes), v = new DataView(out);
-  function ws(off,str){for(let i=0;i<str.length;i++)v.setUint8(off+i,str.charCodeAt(i));}
-  ws(0,"RIFF");v.setUint32(4,bytes-8,true);ws(8,"WAVE");ws(12,"fmt ");
-  v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,channels,true);
-  v.setUint32(24,sampleRate,true);v.setUint32(28,sampleRate*channels*2,true);
-  v.setUint16(32,channels*2,true);v.setUint16(34,16,true);ws(36,"data");v.setUint32(40,length*channels*2,true);
-  let offset=44;
-  buffers.forEach(function(buf){
-    const chans=[];for(let c=0;c<channels;c++)chans.push(buf.getChannelData(Math.min(c,buf.numberOfChannels-1)));
-    for(let i=0;i<buf.length;i++)for(let c=0;c<channels;c++){
-      let x=Math.max(-1,Math.min(1,chans[c][i]));v.setInt16(offset,x<0?x*32768:x*32767,true);offset+=2;
-    }
-  });
-  return new Blob([out],{type:"audio/wav"});
-}
-async function fetchAllKokoro(chunks, run, btn) {
-  const blobs=new Array(chunks.length);let next=0,done=0;
-  async function worker(){
-    while(next<chunks.length){
-      if(run!==speechRun)throw new Error("stopped");
-      const i=next++;blobs[i]=await fetchKokoroAudio(chunks[i]);done++;
-      if(run===speechRun&&activeSpeakBtn===btn)btn.textContent="Loading voice "+done+"/"+chunks.length+" \u00b7 tap to stop";
-    }
-  }
-  await Promise.all([worker(),worker(),worker()]);
-  return blobs;
-}
 function addSpeakButton(bubble, rawText) {
   if (!cleanForSpeech(rawText)) return;
   const row = document.createElement("div"); row.className = "speak-row";
   const btn = document.createElement("button"); btn.type = "button"; btn.className = "speak-btn";
   btn.textContent = "Tap here to listen to whole chat"; btn.setAttribute("aria-label", "Tap here to listen to whole chat");
   btn.addEventListener("click", function () {
-    unlockAudio(); getAudioCtx(); // must run synchronously inside this tap
+    unlockAudio(); // must run synchronously inside this tap
     if (activeSpeakBtn === btn) { stopSpeaking(); return; }
     stopSpeaking(); activeSpeakBtn = btn; btn.classList.add("playing"); btn.textContent = "Stop";
     const run = speechRun;
-    const chunks = splitForSpeech(wholeChatText(rawText));
-    // Single-audio concat (iOS fix 2, 2026-12-28): Evan's iPhone
-    // stopped after "Tiny Tim said" even though the greeting is ONE
-    // chunk, so queueing was not the remaining fault: iOS WebAudio
-    // playback died ~1s in. Fetch+decode every chunk first,
-    // concatenate into ONE WAV, and play that single file through
-    // the native <audio> element unlocked in the tap. No chunk
-    // queue, no AudioContext timeline, no gaps to suspend in.
+    const fullText = wholeChatText(rawText);
+    // Server-side concat (iOS fix 3, 2026-12-28): the whole chat
+    // text goes to the Worker in ONE request; the Worker splits,
+    // synthesizes, strips each chunk's Xing header, and returns
+    // ONE MP3. This page does no chunking, decoding, or WAV/blob
+    // assembly -- it plays that single MP3 file. Fallback remains
+    // the browser voice, chunked locally.
     (async function () {
       try {
         btn.textContent = "Loading voice \u00b7 tap to stop";
-        const blobs = await fetchAllKokoro(chunks, run, btn);
-        if (run !== speechRun) return;
-        let single;
-        try {
-          const buffers = [];
-          for (const blob of blobs) buffers.push(await decodeAudioBlob(blob));
-          if (run !== speechRun) return;
-          single = concatBuffersToWav(buffers);
-        } catch (e) {
-          single = new Blob(blobs, { type: blobs[0].type || "audio/mpeg" });
-        }
+        const blob = await fetchKokoroAudio(fullText);
         if (run !== speechRun) return;
         setTinyAvatar("talking");
         btn.textContent = "Stop";
-        await playAudioBlobDom(single);
+        await playAudioBlobDom(blob);
       } catch (err) {
         if (run !== speechRun) return;
+        const chunks = splitForSpeech(fullText);
         for (let j = 0; j < chunks.length; j++) {
           if (run !== speechRun) return;
           btn.textContent = "Stop \u00b7 " + (j + 1) + "/" + chunks.length;
