@@ -538,6 +538,15 @@ function unlockAudio() {
       src.connect(ctx.destination); src.start();
     } catch (e) {}
     startKeepAlive(ctx);
+    try {
+      const a = getVoiceAudio();
+      if (a && a.paused) {
+        if (!silentWavUrl) silentWavUrl = makeSilentWavUrl();
+        a.src = silentWavUrl;
+        const pr = a.play();
+        if (pr && pr.then) pr.then(function(){try{a.pause();a.currentTime=0;}catch(e){}}).catch(function(){});
+      }
+    } catch (e) {}
     return;
   }
   try {
@@ -734,10 +743,43 @@ function wholeChatText(fallbackText) {
     if (node.classList.contains("pic-bubble")) {
       parts.push("You attached a picture" + (text ? ": " + text : "") + ".");
     } else if (text) {
-      parts.push((node.classList.contains("out") ? "You said: " : "Tiny Tim said: ") + text);
+      parts.push((node.classList.contains("out") ? "You said. " : "Tiny Tim said. ") + text);
     }
   });
   return parts.join(" ") || cleanForSpeech(fallbackText);
+}
+
+function concatBuffersToWav(buffers) {
+  const channels = Math.max.apply(null, buffers.map(function(b){return b.numberOfChannels;}));
+  const sampleRate = buffers[0].sampleRate;
+  const length = buffers.reduce(function(n,b){return n+b.length;},0);
+  const bytes = 44 + length * channels * 2;
+  const out = new ArrayBuffer(bytes), v = new DataView(out);
+  function ws(off,str){for(let i=0;i<str.length;i++)v.setUint8(off+i,str.charCodeAt(i));}
+  ws(0,"RIFF");v.setUint32(4,bytes-8,true);ws(8,"WAVE");ws(12,"fmt ");
+  v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,channels,true);
+  v.setUint32(24,sampleRate,true);v.setUint32(28,sampleRate*channels*2,true);
+  v.setUint16(32,channels*2,true);v.setUint16(34,16,true);ws(36,"data");v.setUint32(40,length*channels*2,true);
+  let offset=44;
+  buffers.forEach(function(buf){
+    const chans=[];for(let c=0;c<channels;c++)chans.push(buf.getChannelData(Math.min(c,buf.numberOfChannels-1)));
+    for(let i=0;i<buf.length;i++)for(let c=0;c<channels;c++){
+      let x=Math.max(-1,Math.min(1,chans[c][i]));v.setInt16(offset,x<0?x*32768:x*32767,true);offset+=2;
+    }
+  });
+  return new Blob([out],{type:"audio/wav"});
+}
+async function fetchAllKokoro(chunks, run, btn) {
+  const blobs=new Array(chunks.length);let next=0,done=0;
+  async function worker(){
+    while(next<chunks.length){
+      if(run!==speechRun)throw new Error("stopped");
+      const i=next++;blobs[i]=await fetchKokoroAudio(chunks[i]);done++;
+      if(run===speechRun&&activeSpeakBtn===btn)btn.textContent="Loading voice "+done+"/"+chunks.length+" \u00b7 tap to stop";
+    }
+  }
+  await Promise.all([worker(),worker(),worker()]);
+  return blobs;
 }
 function addSpeakButton(bubble, rawText) {
   if (!cleanForSpeech(rawText)) return;
@@ -750,99 +792,39 @@ function addSpeakButton(bubble, rawText) {
     stopSpeaking(); activeSpeakBtn = btn; btn.classList.add("playing"); btn.textContent = "Stop";
     const run = speechRun;
     const chunks = splitForSpeech(wholeChatText(rawText));
-    // Pipelined queue (iOS fix, 2026-12-28): fetch+decode the NEXT
-    // chunk while the current one plays, and schedule buffers
-    // back-to-back on the AudioContext timeline. The old serial
-    // chain (play, then fetch, then resume, then play) left silent
-    // gaps in which iOS suspended/interrupted the context, and the
-    // out-of-tap resume() could hang: first chunk played, rest
-    // never arrived. No resume is awaited between chunks now.
+    // Single-audio concat (iOS fix 2, 2026-12-28): Evan's iPhone
+    // stopped after "Tiny Tim said" even though the greeting is ONE
+    // chunk, so queueing was not the remaining fault: iOS WebAudio
+    // playback died ~1s in. Fetch+decode every chunk first,
+    // concatenate into ONE WAV, and play that single file through
+    // the native <audio> element unlocked in the tap. No chunk
+    // queue, no AudioContext timeline, no gaps to suspend in.
     (async function () {
-      const ctx = getAudioCtx();
-      let nextTime = 0, scheduledEnd = Promise.resolve(), played = 0;
-      const fetchDecode = function (i) {
-        return fetchKokoroAudio(chunks[i]).then(function (blob) {
-          return decodeAudioBlob(blob)
-            .then(function (buf) { return { buf: buf }; })
-            .catch(function () { return { blob: blob }; }); // DOM fallback for this chunk
-        });
-      };
-      // Watchdog: if iOS interrupts the context mid-play, keep
-      // nudging resume (timeouts, never hangs the queue).
-      const watchdog = setInterval(function () {
-        if (run !== speechRun) { clearInterval(watchdog); return; }
-        if (ctx && ctx.state !== "running") resumeCtxSoon(ctx);
-      }, 1000);
       try {
-        let pending = fetchDecode(0);
-        for (let i = 0; i < chunks.length; i++) {
+        btn.textContent = "Loading voice \u00b7 tap to stop";
+        const blobs = await fetchAllKokoro(chunks, run, btn);
+        if (run !== speechRun) return;
+        let single;
+        try {
+          const buffers = [];
+          for (const blob of blobs) buffers.push(await decodeAudioBlob(blob));
           if (run !== speechRun) return;
-          let item;
-          try {
-            item = await pending;
-          } catch (err) {
-            // Kokoro failed: let already-scheduled audio finish,
-            // then browser voice reads the remainder.
-            await scheduledEnd;
-            for (let j = i; j < chunks.length; j++) {
-              if (run !== speechRun) return;
-              btn.textContent = "Stop \u00b7 " + (j + 1) + "/" + chunks.length;
-              await speakWithBrowserVoice(chunks[j], run);
-            }
-            return;
-          }
-          if (run !== speechRun) return;
-          // Prefetch next chunk NOW, while this one plays.
-          pending = i + 1 < chunks.length ? fetchDecode(i + 1) : null;
-          if (pending) pending.catch(function () {}); // handled when awaited
-          if (item.buf && ctx) {
-            await resumeCtxSoon(ctx);
-            if (run !== speechRun) return;
-            const startAt = Math.max(ctx.currentTime + 0.03, nextTime);
-            const src = ctx.createBufferSource(), gain = ctx.createGain();
-            gain.gain.value = 1.0; src.buffer = item.buf;
-            src.connect(gain); gain.connect(ctx.destination);
-            activeSources.push(src); currentSource = src;
-            scheduledEnd = new Promise(function (resolve) {
-              src.onended = function () {
-                activeSources = activeSources.filter(function (x) { return x !== src; });
-                played++;
-                if (run === speechRun && activeSpeakBtn === btn) {
-                  btn.textContent = "Stop \u00b7 " + Math.min(played + 1, chunks.length) + "/" + chunks.length;
-                }
-                resolve();
-              };
-            });
-            setTinyAvatar("talking");
-            btn.textContent = "Stop \u00b7 " + (i + 1) + "/" + chunks.length;
-            src.start(startAt);
-            nextTime = startAt + item.buf.duration;
-          } else {
-            // DOM fallback chunk: wait for scheduled audio first.
-            await scheduledEnd;
-            if (run !== speechRun) return;
-            setTinyAvatar("talking");
-            btn.textContent = "Stop \u00b7 " + (i + 1) + "/" + chunks.length;
-            scheduledEnd = playAudioBlobDom(item.blob).catch(function () {
-              return speakWithBrowserVoice(chunks[i], run);
-            });
-            nextTime = 0;
-          }
+          single = concatBuffersToWav(buffers);
+        } catch (e) {
+          single = new Blob(blobs, { type: blobs[0].type || "audio/mpeg" });
         }
-        // Wait for the last scheduled chunk. Also resolve if the
-        // context clock has run past the end (missed onended).
-        await Promise.race([
-          scheduledEnd,
-          new Promise(function (resolve) {
-            const iv = setInterval(function () {
-              if (run !== speechRun || !ctx || (nextTime && ctx.currentTime >= nextTime + 0.3)) {
-                clearInterval(iv); resolve();
-              }
-            }, 250);
-          })
-        ]);
+        if (run !== speechRun) return;
+        setTinyAvatar("talking");
+        btn.textContent = "Stop";
+        await playAudioBlobDom(single);
+      } catch (err) {
+        if (run !== speechRun) return;
+        for (let j = 0; j < chunks.length; j++) {
+          if (run !== speechRun) return;
+          btn.textContent = "Stop \u00b7 " + (j + 1) + "/" + chunks.length;
+          await speakWithBrowserVoice(chunks[j], run);
+        }
       } finally {
-        clearInterval(watchdog);
         if (run === speechRun) stopSpeaking();
       }
     })().catch(function (err) {
