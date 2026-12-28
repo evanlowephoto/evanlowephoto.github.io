@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://www.gstatic.com https://apis.google.com; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self' https://www.gstatic.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com; frame-src 'self' https://accounts.google.com https://apis.google.com; object-src 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com;">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://www.gstatic.com https://apis.google.com; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self' https://erl-print-orders.evan996.workers.dev https://www.gstatic.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com; frame-src 'self' https://accounts.google.com https://apis.google.com; object-src 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com;">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Tiny Tim — Sign in</title>
 <style>
@@ -99,6 +99,35 @@ var signedInText = document.getElementById("signedInText");
 var continueNote = document.getElementById("continueNote");
 var submitBtn = document.getElementById("submitBtn");
 var isSignUp = false;
+var wantsSubscribe = false;
+try {
+  wantsSubscribe = new URLSearchParams(window.location.search).get("next") === "subscribe" ||
+    sessionStorage.getItem("tinyNextSubscribe") === "1";
+} catch (e) { wantsSubscribe = false; }
+var subscribeStarted = false;
+function startSubscribe(user) {
+  if (subscribeStarted || !user) return;
+  subscribeStarted = true;
+  try { sessionStorage.removeItem("tinyNextSubscribe"); } catch (e) {}
+  showSuccess("Signed in as " + user.email + ". Taking you to subscribe\u2026");
+  user.getIdToken().then(function (tok) {
+    return fetch("https://erl-print-orders.evan996.workers.dev/subscribe", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id_token: tok })
+    });
+  }).then(function (res) { return res.json(); }).then(function (data) {
+    if (data && typeof data.url === "string" && data.url.indexOf("https://checkout.stripe.com/") === 0) {
+      window.location.href = data.url;
+    } else {
+      subscribeStarted = false;
+      showError("Subscribe could not start. Please try again in a moment.");
+    }
+  }).catch(function () {
+    subscribeStarted = false;
+    showError("Subscribe could not start. Check your connection and try again.");
+  });
+}
 var auth = null;
 var provider = null;
 
@@ -161,6 +190,7 @@ if (!isPlaceholder) {
         authCard.classList.add("hidden");
         signedInCard.classList.remove("hidden");
         signedInText.textContent = "Signed in as " + user.email + ".";
+        if (wantsSubscribe) startSubscribe(user);
       } else {
         signedInCard.classList.add("hidden");
         authCard.classList.remove("hidden");
@@ -230,8 +260,9 @@ if (auth) {
       sessionStorage.removeItem("tinyGoogleRedirectPending");
     } catch (err) { pending = false; }
     if (cred && cred.user) {
+      if (wantsSubscribe) { startSubscribe(cred.user); return; }
       showSuccess("Signed in as " + cred.user.email + ". Taking you to chat\u2026");
-      window.location.replace("chat.html?v=20261228b");
+      window.location.replace("chat.html?v=20261228c");
     } else if (pending) {
       // We left for Google and came back with no user and no error: the
       // cross-site auth handler's storage was partitioned/blocked, or the
@@ -253,7 +284,7 @@ document.getElementById("googleBtn").addEventListener("click", function () {
   // single-tab webviews block Firebase popups, which surfaced as a generic
   // "Google sign-in failed" with no chooser. A top-level redirect works there.
   // Explicit local persistence so the session survives the round trip back.
-  try { sessionStorage.setItem("tinyGoogleRedirectPending", "1"); } catch (err) {}
+  try { sessionStorage.setItem("tinyGoogleRedirectPending", "1"); if (wantsSubscribe) sessionStorage.setItem("tinyNextSubscribe", "1"); } catch (err) {}
   setPersistence(auth, browserLocalPersistence).catch(function () { return null; }).then(function () {
     return signInWithRedirect(auth, provider);
   }).catch(function (e) {
@@ -265,7 +296,7 @@ document.getElementById("googleBtn").addEventListener("click", function () {
 });
 
 document.getElementById("continueBtn").addEventListener("click", function () {
-  window.location.href = "chat.html?v=20261228b";
+  window.location.href = "chat.html?v=20261228c";
 });
 
 document.getElementById("signOutBtn").addEventListener("click", function () {

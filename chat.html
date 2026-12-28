@@ -195,7 +195,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Ar
       </div>
     <div class="time-label" id="gateBar" style="font-size:12.5px;color:var(--muted)">Checking sign-in&hellip;</div>
     <div class="time-label" id="timeLabel"></div>
-    <a class="subscribe-link" href="https://erl-print-orders.evan996.workers.dev/subscribe">Subscribe — Tiny Tim + Monty, $4.99/month</a>
+    <a class="subscribe-link" href="tiny-signin.html?v=20261228c&next=subscribe">Subscribe — unlimited Tiny Tim + Monty, $4.99/month (sign in first)</a>
     </div>
     <div class="messages" id="messages" aria-live="polite"></div>
     <div class="thumb-strip" id="thumbStrip" hidden></div>
@@ -682,7 +682,7 @@ async function gateSyncFromServer() {
     var res = await fetch(COUNT_URL, { method: "GET", headers: headers });
     if (!res.ok) return;
     var data = await res.json();
-    if (data && typeof data.used === "number") gateSyncDisplay(data.used, data.limit, data.owner === true);
+    if (data && typeof data.used === "number") gateSyncDisplay(data.used, data.limit, data.owner === true || data.unlimited === true);
   } catch (e) { /* Display sync is best-effort: a failed sync never blocks a send. */ }
 }
 function gateRemaining() { return Math.max(0, GATE_LIMIT - gateCount()); }
@@ -692,7 +692,7 @@ function gateRefreshBar() {
 }
 function gateSignInBubble() {
   if (gateUser) { addBubble("in", "<p>You have reached your daily limit of " + GATE_LIMIT + " chats after sign-in.</p>"); }
-  else { addBubble("in", "<p>You have used " + GATE_LIMIT + " chats today. <a href=\"tiny-signin.html?v=20261228b\" style=\"color:var(--blue)\">Sign in to get another " + GATE_LIMIT + " chats a day</a></p>"); }
+  else { addBubble("in", "<p>You have used " + GATE_LIMIT + " chats today. <a href=\"tiny-signin.html?v=20261228c\" style=\"color:var(--blue)\">Sign in to get another " + GATE_LIMIT + " chats a day</a></p>"); }
 }
 var gatePromptShown = false;
 function gateBlockMessage() {
@@ -783,7 +783,7 @@ async function send() {
        response (success or limit). The server's used count is the
        truth; localStorage just mirrors it. Owner header sets
        gateOwner so the display never fills up for the owner. */
-    try { var usedHdr = res.headers.get("X-TinyTim-Used"); var limHdr = res.headers.get("X-TinyTim-Limit"); var ownHdr = res.headers.get("X-TinyTim-Owner"); if (ownHdr === "1") gateOwner = true; if (usedHdr !== null) gateSyncDisplay(parseInt(usedHdr, 10), limHdr !== null ? parseInt(limHdr, 10) : GATE_LIMIT, gateOwner); } catch (e) {}
+    try { var usedHdr = res.headers.get("X-TinyTim-Used"); var limHdr = res.headers.get("X-TinyTim-Limit"); var ownHdr = res.headers.get("X-TinyTim-Owner"); var unlHdr = res.headers.get("X-TinyTim-Unlimited"); if (ownHdr === "1" || unlHdr === "1") gateOwner = true; if (usedHdr !== null) gateSyncDisplay(parseInt(usedHdr, 10), limHdr !== null ? parseInt(limHdr, 10) : GATE_LIMIT, gateOwner); } catch (e) {}
     if (res.status === 429) {
       /* Authoritative limit: the Worker says this bucket is at 10.
          Show the v7 after-10 bubble (sign-in prompt for visitors,
@@ -973,9 +973,9 @@ document.addEventListener("click",function(e){if(!menu.hidden&&e.target!==btn&&!
 var nc=document.getElementById("menuNewChat");
 if(nc){nc.addEventListener("click",function(){menu.hidden=true;var m=document.getElementById("messages");if(m){m.innerHTML="";}try{addBubble("in",md("Hi, I'm Tiny Tim. I'm here to help you identify wildlife in your pictures. Feel free to ask me anything, or attach a picture or a file and I'll take a look."));}catch(e){}});}
 var si=document.getElementById("menuSignIn");
-if(si){si.addEventListener("click",function(){window.location.href="tiny-signin.html?v=20261228b";});}
+if(si){si.addEventListener("click",function(){window.location.href="tiny-signin.html?v=20261228c";});}
 var so=document.getElementById("menuSignOut");
-if(so){so.addEventListener("click",function(){try{window.__tinySignOut&&window.__tinySignOut();}catch(e){}setTimeout(function(){window.location.href="tiny-signin.html?v=20261228b";},300);});}
+if(so){so.addEventListener("click",function(){try{window.__tinySignOut&&window.__tinySignOut();}catch(e){}setTimeout(function(){window.location.href="tiny-signin.html?v=20261228c";},300);});}
 var gb=document.getElementById("gateBar"), comp=document.querySelector(".composer");
 if(gb&&comp&&gb.parentNode!==comp.parentNode){comp.parentNode.insertBefore(gb,comp);}
 setInterval(function(){var a=document.getElementById("agentStatus"),t=document.getElementById("statusText");if(a&&t&&a.textContent!==t.textContent){a.textContent=t.textContent;}},500);
