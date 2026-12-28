@@ -395,7 +395,7 @@ const HISTORY_LIMIT = 20;
    NORMAL = indoor face-forward cute (default). THINKING = outdoor side
    profile, shown while a send/fetch is in progress. TALKING = mouth open
    wide, shown only while voice audio is actually playing: it is set in
-   playAudioBlobWebAudio just before src.start() and in the DOM-audio
+   the voice queue just before src.start() and in the DOM-audio
    fallback on play(), and cleared by stopSpeaking() (Stop tap, new send,
    voice failure, or end of the reply's playback chain). Between chunks of
    one reply the avatar stays TALKING through the short generation gap;
@@ -486,6 +486,7 @@ function addBubble(role, html, cls) {
 
 let speechRun = 0, silentWavUrl = "", currentAudioUrl = "", activeSpeakBtn = null;
 let audioCtx = null, currentSource = null, currentTone = null;
+let activeSources = [], keepAlive = null;
 function getVoiceAudio() {
   const a = document.getElementById("voiceAudio");
   if (a) { try { a.volume = 1; a.muted = false; a.defaultMuted = false; a.playsInline = true; a.preload = "auto"; } catch (e) {} }
@@ -513,21 +514,54 @@ function makeSilentWavUrl() {
   v.setUint16(32, 2, true); v.setUint16(34, 16, true); ws(36, "data"); v.setUint32(40, n * 2, true);
   return URL.createObjectURL(new Blob([buf], { type: "audio/wav" }));
 }
+function startKeepAlive(ctx) {
+  // A silent looping source keeps iOS from auto-suspending the
+  // AudioContext during the fetch gap between chunks (the queue
+  // stall Evan hit: first chunk played, then silence).
+  try {
+    if (keepAlive || !ctx) return;
+    const osc = ctx.createOscillator(), gain = ctx.createGain();
+    gain.gain.value = 0; osc.connect(gain); gain.connect(ctx.destination);
+    osc.start(); keepAlive = osc;
+  } catch (e) {}
+}
 function unlockAudio() {
+  const ctx = getAudioCtx();
+  if (ctx) {
+    // Unlock inside the tap: resume + a silent buffer + keep-alive.
+    // Do NOT also play/pause the DOM <audio> element: on iOS that
+    // churns the shared audio session and can interrupt WebAudio.
+    try {
+      const pr = ctx.resume(); if (pr && pr.catch) pr.catch(function () {});
+      const src = ctx.createBufferSource();
+      src.buffer = ctx.createBuffer(1, 1, 22050);
+      src.connect(ctx.destination); src.start();
+    } catch (e) {}
+    startKeepAlive(ctx);
+    return;
+  }
   try {
     const a = getVoiceAudio(); if (!a) return;
     if (!silentWavUrl) silentWavUrl = makeSilentWavUrl();
     a.src = silentWavUrl;
-    setTinyAvatar("talking");
     const pr = a.play();
     if (pr && pr.then) pr.then(function () { try { a.pause(); a.currentTime = 0; } catch (e) {} }).catch(function () {});
   } catch (e) {}
-  getAudioCtx();
 }
 function stopSpeaking() {
   speechRun++;
-  try { if ("speechSynthesis" in window) window.speechSynthesis.cancel(); } catch (e) {}
-  try { if (currentSource) { try { currentSource.stop(); } catch (e) {} try { currentSource.disconnect(); } catch (e) {} currentSource = null; } } catch (e) {}
+  try {
+    if ("speechSynthesis" in window && (window.speechSynthesis.speaking || window.speechSynthesis.pending)) {
+      window.speechSynthesis.cancel();
+    }
+  } catch (e) {}
+  activeSources.forEach(function (src) {
+    try { src.onended = null; } catch (e) {}
+    try { src.stop(); } catch (e) {}
+    try { src.disconnect(); } catch (e) {}
+  });
+  activeSources = []; currentSource = null;
+  try { if (keepAlive) { keepAlive.stop(); keepAlive.disconnect(); keepAlive = null; } } catch (e) {}
   try { if (currentTone) { try { currentTone.stop(); } catch (e) {} currentTone = null; } } catch (e) {}
   const a = getVoiceAudio(); if (a) { try { a.pause(); } catch (e) {} }
   if (currentAudioUrl) { try { URL.revokeObjectURL(currentAudioUrl); } catch (e) {} currentAudioUrl = ""; }
@@ -542,55 +576,25 @@ function fmtTime(d) {
 }
 function setShortVoiceStatus(text) {}
 
-function playAudioBlobWebAudio(blob, run, chunkText, chunkIndex, chunkTotal) {
-  // Primary path: decode the voice blob in an AudioContext resumed
-  // immediately before each chunk play (not only at tap time), then
-  // play the decoded buffer. Diagnostics for every chunk are written
-  // Diagnostics are no-ops in the live build:
-  // a decoded buffer with peak 0.000 is silent data, not a playback
-  // failure, and must be reported as such.
-  const label = "Chunk " + chunkIndex + "/" + chunkTotal + " · text " + (chunkText ? chunkText.length : 0) + " chars";
-  return Promise.resolve().then(function () {
-    if (!blob || blob.size < 500) {
-      setVoiceDiag(label + " · blob " + (blob ? blob.size : 0) + " bytes · NO usable audio: blob missing or under 500 bytes.");
-      throw new Error("the voice model returned no usable audio (blob size " + (blob ? blob.size : 0) + " bytes)");
-    }
-    const ctx = getAudioCtx(); if (!ctx) throw new Error("Web Audio is not available in this browser");
-    const stateAtDecode = ctx.state;
-    const wasSuspendedAtDecode = stateAtDecode === "suspended";
-    setVoiceDiag(label + " · blob " + blob.size + " bytes · context at decode: " + stateAtDecode + " (suspended: " + (wasSuspendedAtDecode ? "yes" : "no") + ") · decoding…");
-    return blob.arrayBuffer().then(function (ab) { return ctx.decodeAudioData(ab.slice(0)); }).then(function (buf) {
-      if (run !== speechRun) return;
-      if (!buf || !buf.duration || buf.duration < 0.05) {
-        setVoiceDiag(label + " · blob " + blob.size + " bytes · decoded " + (buf ? buf.duration.toFixed(2) : "0.00") + "s · EMPTY buffer (under 0.05s).");
-        throw new Error("the voice model returned an empty audio buffer");
-      }
-      let peak = 0;
-      try {
-        for (let ch = 0; ch < buf.numberOfChannels; ch++) {
-          const data = buf.getChannelData(ch);
-          for (let i = 0; i < data.length; i++) { const v = Math.abs(data[i]); if (v > peak) peak = v; }
-        }
-      } catch (e) {}
-      // Resume immediately before THIS chunk plays, and log whether
-      // the context was suspended at that moment.
-      const suspendedBeforePlay = ctx.state === "suspended";
-      const resumePromise = suspendedBeforePlay ? ctx.resume() : Promise.resolve();
-      return Promise.resolve(resumePromise).catch(function () {}).then(function () {
-        const stateAtPlay = ctx.state;
-        setVoiceDiag(label + " · blob " + blob.size + " bytes · decoded " + buf.duration.toFixed(2) + "s · " + buf.sampleRate + " Hz · " + buf.numberOfChannels + " ch · peak " + peak.toFixed(3) + " · context at decode: " + stateAtDecode + " · suspended before chunk play: " + (suspendedBeforePlay ? "yes" : "no") + " · context at play: " + stateAtPlay + (peak === 0 ? " · WARNING: decoded buffer is all silence (peak 0.000)." : ""));
-        if (run !== speechRun) return;
-        return new Promise(function (resolve, reject) {
-          const src = ctx.createBufferSource(); const gain = ctx.createGain();
-          gain.gain.value = 1.0; src.buffer = buf; src.connect(gain); gain.connect(ctx.destination);
-          currentSource = src;
-          src.onended = function () { if (currentSource === src) currentSource = null; resolve(); };
-          setTinyAvatar("talking");
-          try { src.start(); } catch (err) { reject(err); }
-        });
-      });
+function decodeAudioBlob(blob) {
+  if (!blob || blob.size < 500) {
+    return Promise.reject(new Error("the voice model returned no usable audio (blob size " + (blob ? blob.size : 0) + " bytes)"));
+  }
+  const ctx = getAudioCtx();
+  if (!ctx) return Promise.reject(new Error("Web Audio is not available in this browser"));
+  return blob.arrayBuffer()
+    .then(function (ab) { return ctx.decodeAudioData(ab.slice(0)); })
+    .then(function (buf) {
+      if (!buf || !buf.duration || buf.duration < 0.05) throw new Error("the voice model returned an empty audio buffer");
+      return buf;
     });
-  });
+}
+function resumeCtxSoon(ctx) {
+  // iOS resume() can hang forever when the context is "interrupted"
+  // and the call is outside a tap. Never await it without a timeout.
+  if (!ctx || ctx.state === "running") return Promise.resolve();
+  return withTimeout(Promise.resolve(ctx.resume()).catch(function () {}), 600, "Audio resume")
+    .catch(function () {});
 }
 function playAudioBlobDom(blob) {
   // Fallback path only, used if Web Audio decoding fails: the real
@@ -613,16 +617,6 @@ function playAudioBlobDom(blob) {
     try { a.volume = 1; a.muted = false; } catch (e) {}
     const pr = a.play();
     if (pr && pr.catch) pr.catch(function (err) { finish(false); });
-  });
-}
-function playAudioBlob(blob, run, chunkText, chunkIndex, chunkTotal) {
-  return playAudioBlobWebAudio(blob, run, chunkText, chunkIndex, chunkTotal).catch(function (err) {
-    // Only fall back to DOM audio if the run is still active; a decode
-    // failure on a stopped run must not restart playback. The fallback
-    // reports the decode error through the failure handler, never silent.
-    if (run !== speechRun) throw err;
-    setVoiceDiag("Chunk " + chunkIndex + "/" + chunkTotal + " · text " + (chunkText ? chunkText.length : 0) + " chars · blob " + (blob ? blob.size : 0) + " bytes · Web Audio decode failed, DOM fallback used: " + (err && err.message ? err.message : String(err)));
-    return playAudioBlobDom(blob);
   });
 }
 
@@ -756,25 +750,102 @@ function addSpeakButton(bubble, rawText) {
     stopSpeaking(); activeSpeakBtn = btn; btn.classList.add("playing"); btn.textContent = "Stop";
     const run = speechRun;
     const chunks = splitForSpeech(wholeChatText(rawText));
-    let chain = Promise.resolve();
-    let kokoroFailed = false;
-    chunks.forEach(function (chunk, chunkIndex) {
-      chain = chain.then(function () {
-        if (run !== speechRun) return;
-        if (kokoroFailed) return speakWithBrowserVoice(chunk, run);
-        setVoiceDiag("Generating chunk " + (chunkIndex + 1) + "/" + chunks.length + " with Kokoro\u2026");
-        return fetchKokoroAudio(chunk).then(function (blob) {
-          if (run !== speechRun) return;
-          return playAudioBlob(blob, run, chunk, chunkIndex + 1, chunks.length);
-        }).catch(function (err) {
-          if (run !== speechRun) return;
-          kokoroFailed = true;
-          setVoiceDiag("Kokoro voice failed (" + (err && err.message ? err.message : err) + "); falling back to browser voice.");
-          return speakWithBrowserVoice(chunk, run);
+    // Pipelined queue (iOS fix, 2026-12-28): fetch+decode the NEXT
+    // chunk while the current one plays, and schedule buffers
+    // back-to-back on the AudioContext timeline. The old serial
+    // chain (play, then fetch, then resume, then play) left silent
+    // gaps in which iOS suspended/interrupted the context, and the
+    // out-of-tap resume() could hang: first chunk played, rest
+    // never arrived. No resume is awaited between chunks now.
+    (async function () {
+      const ctx = getAudioCtx();
+      let nextTime = 0, scheduledEnd = Promise.resolve(), played = 0;
+      const fetchDecode = function (i) {
+        return fetchKokoroAudio(chunks[i]).then(function (blob) {
+          return decodeAudioBlob(blob)
+            .then(function (buf) { return { buf: buf }; })
+            .catch(function () { return { blob: blob }; }); // DOM fallback for this chunk
         });
-      });
-    });
-    chain.then(function () { if (run === speechRun) stopSpeaking(); }).catch(function (err) {
+      };
+      // Watchdog: if iOS interrupts the context mid-play, keep
+      // nudging resume (timeouts, never hangs the queue).
+      const watchdog = setInterval(function () {
+        if (run !== speechRun) { clearInterval(watchdog); return; }
+        if (ctx && ctx.state !== "running") resumeCtxSoon(ctx);
+      }, 1000);
+      try {
+        let pending = fetchDecode(0);
+        for (let i = 0; i < chunks.length; i++) {
+          if (run !== speechRun) return;
+          let item;
+          try {
+            item = await pending;
+          } catch (err) {
+            // Kokoro failed: let already-scheduled audio finish,
+            // then browser voice reads the remainder.
+            await scheduledEnd;
+            for (let j = i; j < chunks.length; j++) {
+              if (run !== speechRun) return;
+              btn.textContent = "Stop \u00b7 " + (j + 1) + "/" + chunks.length;
+              await speakWithBrowserVoice(chunks[j], run);
+            }
+            return;
+          }
+          if (run !== speechRun) return;
+          // Prefetch next chunk NOW, while this one plays.
+          pending = i + 1 < chunks.length ? fetchDecode(i + 1) : null;
+          if (pending) pending.catch(function () {}); // handled when awaited
+          if (item.buf && ctx) {
+            await resumeCtxSoon(ctx);
+            if (run !== speechRun) return;
+            const startAt = Math.max(ctx.currentTime + 0.03, nextTime);
+            const src = ctx.createBufferSource(), gain = ctx.createGain();
+            gain.gain.value = 1.0; src.buffer = item.buf;
+            src.connect(gain); gain.connect(ctx.destination);
+            activeSources.push(src); currentSource = src;
+            scheduledEnd = new Promise(function (resolve) {
+              src.onended = function () {
+                activeSources = activeSources.filter(function (x) { return x !== src; });
+                played++;
+                if (run === speechRun && activeSpeakBtn === btn) {
+                  btn.textContent = "Stop \u00b7 " + Math.min(played + 1, chunks.length) + "/" + chunks.length;
+                }
+                resolve();
+              };
+            });
+            setTinyAvatar("talking");
+            btn.textContent = "Stop \u00b7 " + (i + 1) + "/" + chunks.length;
+            src.start(startAt);
+            nextTime = startAt + item.buf.duration;
+          } else {
+            // DOM fallback chunk: wait for scheduled audio first.
+            await scheduledEnd;
+            if (run !== speechRun) return;
+            setTinyAvatar("talking");
+            btn.textContent = "Stop \u00b7 " + (i + 1) + "/" + chunks.length;
+            scheduledEnd = playAudioBlobDom(item.blob).catch(function () {
+              return speakWithBrowserVoice(chunks[i], run);
+            });
+            nextTime = 0;
+          }
+        }
+        // Wait for the last scheduled chunk. Also resolve if the
+        // context clock has run past the end (missed onended).
+        await Promise.race([
+          scheduledEnd,
+          new Promise(function (resolve) {
+            const iv = setInterval(function () {
+              if (run !== speechRun || !ctx || (nextTime && ctx.currentTime >= nextTime + 0.3)) {
+                clearInterval(iv); resolve();
+              }
+            }, 250);
+          })
+        ]);
+      } finally {
+        clearInterval(watchdog);
+        if (run === speechRun) stopSpeaking();
+      }
+    })().catch(function (err) {
       if (run !== speechRun) return;
       stopSpeaking();
       btn.textContent = "Voice failed \u2014 tap to retry"; btn.title = err && err.message ? err.message : String(err);
