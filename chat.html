@@ -161,7 +161,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Ar
 
 /* FLOATING TINY HEAD v7 — NO sign-up bar in the UI at all. The gate bar is
    hidden always; the sign-in prompt only appears as a chat bubble AFTER
-   the 10 chats are up (after Tiny's 10th reply, and again if a further
+   the daily chats are up (after Tiny's last reply, and again if a further
    send is blocked). Everything else — floating head, pill, menu — is
    unchanged and stays beautiful. */
 #gateBar{display:none !important}
@@ -614,7 +614,7 @@ function friendlyError(status) {
   return "Something went wrong reaching Tiny Tim. Please try again.";
 }
 /* ---- Sign-in gating, SERVER-ENFORCED (staging, 2026-11-04) ----
-   10 chats/day before sign-in, then sign in, then another 10 chats/day,
+   20 chats/day before sign-in, then sign in, then another 20 chats/day,
    then the daily-limit message. The ENFORCER is now the Worker:
    it counts chats server-side in D1 (chat_daily_counts, count-only --
    identity hash + UTC day + count, no chat text, no pictures, no
@@ -639,7 +639,7 @@ function friendlyError(status) {
    display-only early stop and the after-10 bubble never trigger
    for the owner. The Worker is the enforcer — the page flag is
    display-only and grants nothing on its own. */
-var GATE_LIMIT = 10;
+var GATE_LIMIT = 20;
 var gateOwner = false;
 var gateAuthReady = false;
 var gateUser = null;
@@ -691,13 +691,13 @@ function gateRefreshBar() {
   if (bar) bar.style.display = "none";
 }
 function gateSignInBubble() {
-  if (gateUser) { addBubble("in", "<p>You have reached your daily limit of 10 chats after sign-in.</p>"); }
-  else { addBubble("in", "<p>You have used 10 chats today. <a href=\"tiny-signin.html\" style=\"color:var(--blue)\">Sign in to get another 10 chats a day</a></p>"); }
+  if (gateUser) { addBubble("in", "<p>You have reached your daily limit of " + GATE_LIMIT + " chats after sign-in.</p>"); }
+  else { addBubble("in", "<p>You have used " + GATE_LIMIT + " chats today. <a href=\"tiny-signin.html\" style=\"color:var(--blue)\">Sign in to get another " + GATE_LIMIT + " chats a day</a></p>"); }
 }
 var gatePromptShown = false;
 function gateBlockMessage() {
-  if (gateUser) return "You have reached your daily limit of 10 chats after sign-in.";
-  return "You have used 10 chats today. Sign in to get another 10 chats a day: tiny-signin.html";
+  if (gateUser) return "You have reached your daily limit of " + GATE_LIMIT + " chats after sign-in.";
+  return "You have used " + GATE_LIMIT + " chats today. Sign in to get another " + GATE_LIMIT + " chats a day: tiny-signin.html";
 }
 /* History for the wire: only the newest user message carries full
    picture/file payloads. Older attachments shrink to a note so a long
@@ -726,7 +726,10 @@ async function send() {
      count already says the bucket is full. NOT enforcement -- a stale
      or cleared localStorage simply falls through to the POST, and the
      Worker is the one that blocks at 10. Owner never hits this stop. */
-  if (!gateOwner && gateCount() >= GATE_LIMIT) { gateSyncFromServer(); gateSignInBubble(); setTinyAvatar("normal"); return; }
+  if (!gateOwner && gateCount() >= GATE_LIMIT) {
+    await gateSyncFromServer();
+    if (!gateOwner && gateCount() >= GATE_LIMIT) { gateSignInBubble(); setTinyAvatar("normal"); return; }
+  }
   gateRefreshBar();
   const images = pendingImages.slice();
   const files = pendingFiles.slice();
