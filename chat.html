@@ -203,6 +203,18 @@ body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Ar
 .thumb button{width:44px;height:44px;top:-10px;right:-10px;background:radial-gradient(circle at center,rgba(0,0,0,.6) 0 10px,transparent 11px)}
 .subscribe-link{min-height:44px;display:flex;align-items:center;justify-content:center}
 </style>
+<style>/* Live voice chat (2026-12-28) */
+#micBtn{width:44px;height:44px;flex:0 0 auto}
+#micBtn svg{width:20px;height:20px;display:block}
+#micBtn.live{border-color:#e5484d;color:#e5484d}
+#micBtn.listening{background:#e5484d;border-color:#e5484d;color:#fff;animation:livepulse 1.2s infinite}
+@keyframes livepulse{0%,100%{box-shadow:0 0 0 0 rgba(229,72,77,.45)}50%{box-shadow:0 0 0 8px rgba(229,72,77,0)}}
+.live-bar{display:flex;align-items:center;gap:10px;padding:8px 12px;border-top:1px solid var(--line);background:var(--surface2);font-size:13.5px}
+.live-bar[hidden]{display:none}
+.live-dot{width:10px;height:10px;border-radius:50%;background:#e5484d;flex:0 0 auto;animation:pulse 1s infinite}
+.live-text{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#liveEndBtn{min-height:44px;padding:8px 16px;border-radius:999px;border:1px solid var(--line);background:var(--surface);color:var(--text);font:inherit;font-weight:600;cursor:pointer;flex:0 0 auto}
+</style>
 <script>
 /* ERL outage banner: graceful popup when Firebase / Cloudflare / Stripe / chat
    services fail. Auto-dismisses when the service recovers (health-check retry
@@ -364,6 +376,11 @@ body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Ar
     </div>
     <div class="messages" id="messages" aria-live="polite"></div>
     <div class="thumb-strip" id="thumbStrip" hidden></div>
+    <div class="live-bar" id="liveBar" hidden>
+      <span class="live-dot" aria-hidden="true"></span>
+      <span class="live-text" id="liveText" aria-live="polite">Listening&hellip;</span>
+      <button type="button" id="liveEndBtn">End</button>
+    </div>
     <div class="composer">
       <button type="button" class="icon-btn" id="attachBtn" title="Attach a picture or file" aria-label="Attach a picture or file">&#xFF0B;</button>
       <input type="file" id="fileInput" accept="image/*" multiple class="file-input-visually-hidden">
@@ -375,10 +392,11 @@ body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Ar
         <button type="button" id="chooseFileBtn">Documents</button>
       </div>
       <textarea id="input" rows="1" placeholder="Message Tiny Tim&hellip;" aria-label="Message"></textarea>
+      <button type="button" class="icon-btn" id="micBtn" title="Live voice chat" aria-label="Start live voice chat" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"></rect><path d="M5 10a7 7 0 0 0 14 0"></path><line x1="12" y1="19" x2="12" y2="22"></line></svg></button>
       <button class="send-btn" id="sendBtn" title="Send" aria-label="Send">&uarr;</button>
     </div>
     <audio id="voiceAudio" playsinline preload="auto" style="position:absolute;width:1px;height:1px;opacity:0;pointer-events:none" aria-hidden="true"></audio>
-    <div class="hint">Tap + for Photo Library, Camera, or Documents (text files). Through a secure proxy &mdash; no downloads, no key needed.</div>
+    <div class="hint">Tap the mic for live voice chat. Tap + for Photo Library, Camera, or Documents (text files). Through a secure proxy &mdash; no downloads, no key needed.</div>
   </div>
 </div>
 <script>
@@ -732,6 +750,7 @@ function addSpeakButton(bubble, rawText) {
   btn.textContent = "Tap here to listen"; btn.setAttribute("aria-label", "Tap here to listen to this message");
   btn.addEventListener("click", function () {
     unlockAudio(); // must run synchronously inside this tap
+    if (liveMode) liveEnd();
     if (activeSpeakBtn === btn) { stopSpeaking(); return; }
     stopSpeaking(); activeSpeakBtn = btn; btn.classList.add("playing"); btn.textContent = "Stop";
     const run = speechRun;
@@ -896,9 +915,12 @@ function payloadHistory() {
     return { role: m.role, content: parts };
   });
 }
-async function send() {
-  if (!gateAuthReady) { addBubble("in", "<p>Checking sign-in, please try again in a moment.</p>", "error"); return; }
+async function send(opts) {
+  const voiceTurn = !!(opts && opts.voice);
+  const run = liveRun;
+  if (!gateAuthReady) { addBubble("in", "<p>Checking sign-in, please try again in a moment.</p>", "error"); if (voiceTurn && liveMode) liveAfterTurn(); return; }
   stopSpeaking();
+  if (liveMode && !voiceTurn) liveStopRecognition();
   setTinyAvatar("thinking");
   const text = inputEl.value.trim();
   if ((!text && !pendingImages.length && !pendingFiles.length) || sendBtn.disabled) { setTinyAvatar("normal"); return; }
@@ -908,7 +930,7 @@ async function send() {
      Worker is the one that blocks at 10. Owner never hits this stop. */
   if (!gateOwner && gateCount() >= GATE_LIMIT) {
     await gateSyncFromServer();
-    if (!gateOwner && gateCount() >= GATE_LIMIT) { gateSignInBubble(); setTinyAvatar("normal"); return; }
+    if (!gateOwner && gateCount() >= GATE_LIMIT) { gateSignInBubble(); setTinyAvatar("normal"); if (voiceTurn) liveEnd(); return; }
   }
   gateRefreshBar();
   const images = pendingImages.slice();
@@ -944,21 +966,38 @@ async function send() {
   try {
     const payload = {
       model: MODEL,
-      messages: [{ role: "system", content: SYSTEM_PROMPT }].concat(payloadHistory()),
+      messages: [{ role: "system", content: SYSTEM_PROMPT }]
+        .concat(voiceTurn ? [{ role: "system", content: "This is a live voice conversation. Answer conversationally in one to three short spoken sentences unless the visitor asks for detail. Do not use markdown, lists, or headings." }] : [])
+        .concat(payloadHistory()),
       temperature: 0.7,
-      max_tokens: 1024
+      max_tokens: voiceTurn ? 512 : 1024
     };
+    if (voiceTurn) payload.stream = true;
     /* Signed-in proof: a Firebase ID token, verified server-side
        against Google JWKS for tiny-tim-e6f1e. No bare UID is sent —
        a bare UID is not proof of identity. If no token is available
        the Worker falls back to the visitor bucket. */
     var idTok = await getGateIdToken();
     if (idTok) payload.tiny_tim_id_token = idTok;
-    const res = await fetch(WORKER_URL, {
+    if (voiceTurn) { try { liveAbort = new AbortController(); } catch (e) { liveAbort = null; } }
+    let res = await fetch(WORKER_URL, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload)
+      body: JSON.stringify(payload),
+      signal: voiceTurn && liveAbort ? liveAbort.signal : undefined
     });
+    /* Deploy-order safety: an older Worker rejects stream:true with
+       400 before reserving a chat. Retry once non-streaming; the
+       reply is then spoken whole instead of sentence by sentence. */
+    if (voiceTurn && res.status === 400) {
+      const retryPayload = Object.assign({}, payload); delete retryPayload.stream;
+      res = await fetch(WORKER_URL, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(retryPayload),
+        signal: liveAbort ? liveAbort.signal : undefined
+      });
+    }
     /* Sync the display count from the server's headers on EVERY
        response (success or limit). The server's used count is the
        truth; localStorage just mirrors it. Owner header sets
@@ -973,21 +1012,44 @@ async function send() {
       throw new Error("http429");
     }
     if (!res.ok) throw new Error("http" + res.status);
-    const data = await res.json();
-    const msg = data && data.choices && data.choices[0] && data.choices[0].message;
-    const reply = msg && msg.content;
-    if (typeof reply !== "string" || !reply.trim()) throw new Error("empty");
-    history.push({ role: "assistant", content: reply });
-    addSpeakButton(addBubble("in", md(reply)), reply);
+    let reply = "";
+    const ctype = (res.headers.get("content-type") || "").toLowerCase();
+    if (voiceTurn && res.body && ctype.includes("text/event-stream")) {
+      reply = await liveStreamReply(res, run);
+      if (run !== liveRun) {
+        /* Interrupted mid-stream: keep whatever arrived, no error. */
+        if (reply.trim()) { history.push({ role: "assistant", content: reply }); }
+        return;
+      }
+    } else {
+      const data = await res.json();
+      const msg = data && data.choices && data.choices[0] && data.choices[0].message;
+      reply = msg && msg.content;
+      if (typeof reply !== "string" || !reply.trim()) throw new Error("empty");
+      history.push({ role: "assistant", content: reply });
+      addSpeakButton(addBubble("in", md(reply)), reply);
+      if (voiceTurn) {
+        liveQueue = Promise.resolve();
+        splitForSpeech(cleanForSpeech(reply)).forEach(function (s) { liveEnqueueSentence(s, run); });
+        await liveQueue;
+      }
+    }
     if (!gateOwner && gateCount() >= GATE_LIMIT && !gatePromptShown) { gatePromptShown = true; gateSignInBubble(); }
   } catch (err) {
-    const m = /^http(\d+)$/.exec(String(err && err.message));
-    addBubble("in", "<p>" + esc(friendlyError(m ? +m[1] : 0)) + "</p>", "error");
+    if (!(voiceTurn && run !== liveRun)) {
+      const m = /^http(\d+)$/.exec(String(err && err.message));
+      addBubble("in", "<p>" + esc(friendlyError(m ? +m[1] : 0)) + "</p>", "error");
+    }
   } finally {
-    setTinyAvatar("normal");
-    setStatus("idle", "Ready");
     sendBtn.disabled = false;
-    inputEl.focus();
+    if (voiceTurn && run !== liveRun) {
+      /* Interrupted: the mic handler already moved to listening/ended. */
+    } else {
+      setTinyAvatar("normal");
+      setStatus("idle", "Ready");
+      if (liveMode) liveAfterTurn();
+      else inputEl.focus();
+    }
   }
 }
 function closeAttachMenu() { attachMenu.hidden = true; }
@@ -1132,6 +1194,285 @@ inputEl.addEventListener("keydown", function (e) {
   if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); }
 });
 sendBtn.addEventListener("click", send);
+
+/* ---- Live voice chat (2026-12-28) ----
+   Tap mic -> recognition with live interim transcript -> final
+   transcript auto-sends -> reply streams in (SSE) and each complete
+   sentence goes to Kokoro at once (next sentence prefetches while
+   the current plays) -> mic reopens hands-free until End. Tap mic
+   while Tiny Tim thinks/speaks to interrupt and talk. The mic stays
+   closed while Kokoro plays, or recognition would transcribe Tiny
+   Tim himself, so there is no voice barge-in. Recognition is the
+   browser's: webkitSpeechRecognition on iOS Safari 14.5+ (Apple
+   dictation), SpeechRecognition in Chrome. In-app webviews without
+   it get a plain message and typing still works. */
+const micBtn = document.getElementById("micBtn");
+const liveBar = document.getElementById("liveBar");
+const liveText = document.getElementById("liveText");
+const liveEndBtn = document.getElementById("liveEndBtn");
+let liveMode = false, liveState = "idle", liveRec = null, liveRun = 0;
+let liveInterim = "", liveHeardFinal = false, liveRecError = "";
+let liveSilenceTimer = null, liveRestartTimer = null, liveSilenceExpired = false;
+let liveAbort = null, liveQueue = Promise.resolve();
+function liveSR() { return window.SpeechRecognition || window.webkitSpeechRecognition || null; }
+function liveSetUI(state, text) {
+  liveState = state;
+  if (liveBar) liveBar.hidden = !liveMode;
+  if (liveText && text) liveText.textContent = text;
+  if (micBtn) {
+    micBtn.classList.toggle("live", liveMode);
+    micBtn.classList.toggle("listening", liveMode && state === "listening");
+    micBtn.setAttribute("aria-pressed", liveMode ? "true" : "false");
+    micBtn.setAttribute("aria-label", !liveMode ? "Start live voice chat"
+      : state === "listening" ? "Stop live voice chat" : "Interrupt and talk");
+    micBtn.title = micBtn.getAttribute("aria-label");
+  }
+  if (liveMode) setStatus(state === "listening" ? "idle" : "working",
+    state === "listening" ? "Listening" : state === "speaking" ? "Speaking" : "Thinking\u2026");
+}
+function liveClearTimers() {
+  if (liveSilenceTimer) { clearTimeout(liveSilenceTimer); liveSilenceTimer = null; }
+  if (liveRestartTimer) { clearTimeout(liveRestartTimer); liveRestartTimer = null; }
+}
+function liveStopRecognition() {
+  const rec = liveRec; liveRec = null;
+  if (rec) { try { rec.onresult = null; rec.onerror = null; rec.onend = null; } catch (e) {}
+             try { rec.stop(); } catch (e) {} }
+}
+function liveInterrupt() {
+  liveRun++;
+  if (liveAbort) { try { liveAbort.abort(); } catch (e) {} liveAbort = null; }
+  stopSpeaking();
+  liveQueue = Promise.resolve();
+}
+function liveEnd(message) {
+  liveMode = false;
+  liveClearTimers();
+  liveStopRecognition();
+  liveInterrupt();
+  liveSetUI("idle", "Ready");
+  setStatus("idle", "Ready");
+  setTinyAvatar("normal");
+  if (message) addBubble("in", "<p>" + esc(message) + "</p>", "error");
+}
+function liveAfterTurn() {
+  if (!liveMode) return;
+  if (!gateOwner && gateCount() >= GATE_LIMIT) { liveEnd(); return; }
+  liveClearTimers();
+  liveRestartTimer = setTimeout(function () {
+    if (liveMode && liveState !== "listening") liveStartListening();
+  }, 350);
+}
+function liveArmSilence() {
+  if (liveSilenceTimer) clearTimeout(liveSilenceTimer);
+  liveSilenceTimer = setTimeout(function () {
+    /* Interim stopped changing but no final arrived (iOS does this):
+       stop() forces a final; onend submits the interim if none came. */
+    liveSilenceExpired = true;
+    try { if (liveRec) liveRec.stop(); } catch (e) {}
+  }, 1800);
+}
+function liveSubmitTranscript() {
+  if (!liveMode) return;
+  if (sendBtn.disabled) {
+    /* A typed send is still in flight; hold the transcript briefly. */
+    liveRestartTimer = setTimeout(liveSubmitTranscript, 600);
+    return;
+  }
+  liveClearTimers();
+  liveSetUI("thinking", "Thinking\u2026");
+  setTinyAvatar("thinking");
+  send({ voice: true });
+}
+function liveStartListening() {
+  if (!liveMode) return;
+  const SR = liveSR();
+  if (!SR) { liveEnd("Live voice chat is not supported in this browser. Open this page in Safari or Chrome, or type instead."); return; }
+  liveStopRecognition();
+  liveInterim = ""; liveHeardFinal = false; liveRecError = ""; liveSilenceExpired = false;
+  let rec;
+  try { rec = new SR(); } catch (e) { liveEnd("Live voice chat could not start in this browser. Typing still works."); return; }
+  liveRec = rec;
+  rec.lang = "en-US";
+  rec.interimResults = true;
+  rec.continuous = false;
+  try { rec.maxAlternatives = 1; } catch (e) {}
+  rec.onresult = function (ev) {
+    let interim = "", finalText = "";
+    for (let i = ev.resultIndex || 0; i < ev.results.length; i++) {
+      const r = ev.results[i];
+      const t = (r && r[0] && r[0].transcript) || "";
+      if (r && r.isFinal) finalText += t; else interim += t;
+    }
+    if (interim) {
+      liveInterim = interim;
+      inputEl.value = interim; autoresize();
+      liveSetUI("listening", "Listening\u2026 " + interim);
+      liveArmSilence();
+    }
+    if (finalText.trim()) {
+      liveHeardFinal = true;
+      inputEl.value = finalText.trim(); autoresize();
+      liveClearTimers();
+      try { rec.stop(); } catch (e) {}
+      liveSubmitTranscript();
+    }
+  };
+  rec.onerror = function (ev) {
+    liveRecError = (ev && ev.error) || "";
+    if (liveRecError === "not-allowed" || liveRecError === "service-not-allowed") {
+      liveEnd("Microphone blocked. Allow microphone access for this site in your browser settings, then tap the mic again.");
+    } else if (liveRecError === "network") {
+      liveSetUI("listening", "Speech service hiccup \u2014 still listening\u2026");
+    }
+    /* no-speech / aborted: onend restarts the session below. */
+  };
+  rec.onend = function () {
+    if (liveRec === rec) liveRec = null;
+    if (!liveMode || liveHeardFinal) return;
+    if (liveSilenceExpired && liveInterim.trim()) {
+      liveHeardFinal = true;
+      inputEl.value = liveInterim.trim(); autoresize();
+      liveSubmitTranscript();
+      return;
+    }
+    if (liveState === "listening" && liveRecError !== "not-allowed" && liveRecError !== "service-not-allowed") {
+      /* iOS ends recognition sessions on its own; reopen the mic. */
+      liveClearTimers();
+      liveRestartTimer = setTimeout(function () {
+        if (liveMode && liveState === "listening") liveStartListening();
+      }, 300);
+    }
+  };
+  liveSetUI("listening", "Listening\u2026 speak now");
+  setTinyAvatar("normal");
+  try { rec.start(); } catch (e) {
+    liveClearTimers();
+    liveRestartTimer = setTimeout(function () {
+      if (liveMode && liveState === "listening") liveStartListening();
+    }, 800);
+  }
+}
+function livePlayBlob(blob, run) {
+  return Promise.race([
+    playAudioBlobDom(blob).catch(function () {}),
+    new Promise(function (resolve) {
+      const t = setInterval(function () {
+        if (run !== liveRun) { clearInterval(t); resolve(); }
+      }, 80);
+      setTimeout(function () { clearInterval(t); resolve(); }, 120000);
+    })
+  ]);
+}
+function liveEnqueueSentence(text, run) {
+  const clean = cleanForSpeech(text);
+  if (!clean) return;
+  /* Prefetch now, play in order: sentence N+1 synthesizes while
+     sentence N is speaking, so there is no dead gap between them. */
+  const audioP = fetchKokoroAudio(clean).catch(function () { return null; });
+  liveQueue = liveQueue.then(async function () {
+    if (run !== liveRun || !liveMode) return;
+    liveSetUI("speaking", "Tiny Tim is speaking\u2026 tap mic to interrupt");
+    setTinyAvatar("talking");
+    const blob = await audioP;
+    if (run !== liveRun || !liveMode) return;
+    if (blob) await livePlayBlob(blob, run);
+    else await speakWithBrowserVoice(clean, speechRun).catch(function () {});
+  }).catch(function () {});
+}
+function liveDrainSentences(state, final) {
+  while (true) {
+    const rest = state.reply.slice(state.spokenTo);
+    if (!rest.trim()) { state.spokenTo = state.reply.length; break; }
+    let cut = -1;
+    const re = /[.!?]+(?=\s|$)/g; let m;
+    while ((m = re.exec(rest))) {
+      const end = m.index + m[0].length;
+      cut = end;
+      if (end >= 35) break; /* merge tiny fragments like "Yes." */
+    }
+    if (cut < 35 && !final) {
+      if (rest.length > 220) {
+        cut = rest.lastIndexOf(" ", 220);
+        if (cut < 40) break;
+      } else break;
+    }
+    if (cut <= 0) { if (final) cut = rest.length; else break; }
+    const sent = rest.slice(0, cut).trim();
+    state.spokenTo += cut;
+    if (sent) liveEnqueueSentence(sent, state.run);
+    if (final && state.spokenTo >= state.reply.length) break;
+  }
+}
+async function liveStreamReply(res, run) {
+  const bubble = addBubble("in", "<p>\u2026</p>");
+  const state = { reply: "", spokenTo: 0, run: run };
+  liveQueue = Promise.resolve();
+  const reader = res.body.getReader();
+  const dec = new TextDecoder();
+  let buf = "";
+  function handleLine(line) {
+    line = line.trim();
+    if (!line.startsWith("data:")) return;
+    const data = line.slice(5).trim();
+    if (!data || data === "[DONE]") return;
+    try {
+      const j = JSON.parse(data);
+      const c = j && j.choices && j.choices[0];
+      const d = c && (c.delta || c.message);
+      const piece = d && typeof d.content === "string" ? d.content : "";
+      if (piece) {
+        state.reply += piece;
+        bubble.innerHTML = md(state.reply);
+        scrollDown();
+        liveDrainSentences(state, false);
+      }
+    } catch (e) {}
+  }
+  while (true) {
+    const chunk = await reader.read();
+    if (chunk.done) break;
+    if (run !== liveRun) { try { await reader.cancel(); } catch (e) {} break; }
+    buf += dec.decode(chunk.value, { stream: true });
+    let idx;
+    while ((idx = buf.indexOf("\n")) >= 0) {
+      handleLine(buf.slice(0, idx));
+      buf = buf.slice(idx + 1);
+    }
+  }
+  buf += dec.decode();
+  if (buf.trim()) buf.split("\n").forEach(handleLine);
+  if (run === liveRun) {
+    liveDrainSentences(state, true);
+    await liveQueue;
+    if (state.reply.trim()) {
+      history.push({ role: "assistant", content: state.reply });
+      bubble.innerHTML = md(state.reply);
+      addSpeakButton(bubble, state.reply);
+    }
+  }
+  return state.reply;
+}
+if (micBtn) micBtn.addEventListener("click", function () {
+  unlockAudio(); /* synchronous, inside the tap, for iOS playback */
+  if (!liveMode) {
+    if (!liveSR()) {
+      addBubble("in", "<p>Live voice chat is not supported in this browser. Open this page in Safari or Chrome, or type instead.</p>", "error");
+      return;
+    }
+    liveMode = true;
+    liveRun++;
+    liveStartListening();
+  } else if (liveState === "listening") {
+    liveEnd();
+  } else {
+    /* Thinking or speaking: interrupt Tiny Tim and talk. */
+    liveInterrupt();
+    liveStartListening();
+  }
+});
+if (liveEndBtn) liveEndBtn.addEventListener("click", function () { liveEnd(); });
+
 (function init() {
   const d = new Date();
   let h = d.getHours();
