@@ -349,11 +349,6 @@ body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Ar
   <button type="button" class="top-menu-btn" id="topMenuBtn" title="Menu" aria-label="Menu">&#x2630;</button>
 <div class="top-menu" id="topMenu" hidden>
 <button type="button" id="menuNewChat">New chat</button>
-<label for="voiceSelect">Tiny Tim voice</label>
-<select id="voiceSelect" aria-label="Tiny Tim voice">
-<option value="am_fenrir" selected>Fenrir — Tiny Tim</option>
-<option value="af_heart">Heart — backup</option>
-</select>
 <button type="button" id="menuSignIn">Sign in</button>
 <button type="button" id="menuSignOut" hidden>Sign out</button>
 </div>
@@ -633,22 +628,21 @@ function playAudioBlobDom(blob) {
 /* ---- Voice playback, Kokoro TTS via DeepInfra ----
    Primary: POST each chunk to the chat Worker's /v1/audio/speech route,
    which calls DeepInfra hexgrad/Kokoro-82M with the server-side key.
-   Default voice am_fenrir (Tiny Tim, Evan's pick 2026-12-28); the
-   menu picker offers only Heart (af_heart) as backup, allowlisted
-   again in the Worker. No key in this page, no model download.
+   Voice af_heart only (Evan's pick 2026-12-28: the woman's
+   voice is much better, the man's voice is removed, no picker).
+   Heart narrates Tiny Tim: every spoken bubble begins
+   "Tiny Tim said." Allowlisted again in the Worker. No key in
+   this page, no model download.
    Fallback: if Kokoro fails for a chunk, the remaining text is spoken
    with the browser's built-in speechSynthesis voice instead, so Listen
    never goes silent. Audio plays through the existing WebAudio/DOM
    playback chain. */
 const TTS_URL = "https://echo-chat-llama-proxy.evan996.workers.dev/v1/audio/speech";
-const KOKORO_VOICES = ["am_fenrir", "af_heart"];
+const KOKORO_VOICES = ["af_heart"];
 function selectedKokoroVoice() {
-  const sel = document.getElementById("voiceSelect");
-  let v = sel ? sel.value : "";
-  if (!KOKORO_VOICES.includes(v)) {
-    try { v = localStorage.getItem("tinyTimVoice") || ""; } catch (e) { v = ""; }
-  }
-  return KOKORO_VOICES.includes(v) ? v : "am_fenrir";
+  // Heart is the only voice; migrate any saved Fenrir/other choice.
+  try { localStorage.setItem("tinyTimVoice", "af_heart"); } catch (e) {}
+  return "af_heart";
 }
 function fetchKokoroAudio(text) {
   return withTimeout(fetch(TTS_URL, {
@@ -734,10 +728,13 @@ function splitForSpeech(text) {
 }
 function bubbleSpeechText(rawText) {
   // Listen reads ONLY the bubble the button sits in (Evan,
-  // 2026-12-28): Tiny Tim speaks his own reply naturally. No
-  // whole-prompt readback, no spoken "Tiny Tim said." / "You
-  // said." labels, the visitor's own words are never read back.
-  return cleanForSpeech(rawText);
+  // 2026-12-28), prefixed once with "Tiny Tim said." so Heart
+  // sounds like she is narrating Tiny Tim. No whole-prompt
+  // readback, the visitor's own words are never read back, and
+  // the visible bubble text does not carry the label.
+  const clean = cleanForSpeech(rawText);
+  if (!clean) return "";
+  return /^tiny tim said\b/i.test(clean) ? clean : "Tiny Tim said. " + clean;
 }
 
 function addSpeakButton(bubble, rawText) {
@@ -1027,7 +1024,7 @@ async function send(opts) {
       addSpeakButton(addBubble("in", md(reply)), reply);
       if (voiceTurn) {
         liveQueue = Promise.resolve();
-        splitForSpeech(cleanForSpeech(reply)).forEach(function (s) { liveEnqueueSentence(s, run); });
+        splitForSpeech(cleanForSpeech(reply)).forEach(function (s, i) { liveEnqueueSentence(s, run, i === 0); });
         await liveQueue;
       }
     }
@@ -1469,8 +1466,10 @@ function livePlayBlob(blob, run) {
     })
   ]);
 }
-function liveEnqueueSentence(text, run) {
-  const clean = cleanForSpeech(text);
+function liveEnqueueSentence(text, run, narrate) {
+  let clean = cleanForSpeech(text);
+  if (clean && narrate && !/^tiny tim said\b/i.test(clean))
+    clean = "Tiny Tim said. " + clean;
   if (!clean) return;
   /* Prefetch now, play in order: sentence N+1 synthesizes while
      sentence N is speaking, so there is no dead gap between them. */
@@ -1505,7 +1504,10 @@ function liveDrainSentences(state, final) {
     if (cut <= 0) { if (final) cut = rest.length; else break; }
     const sent = rest.slice(0, cut).trim();
     state.spokenTo += cut;
-    if (sent) liveEnqueueSentence(sent, state.run);
+    if (sent) {
+      liveEnqueueSentence(sent, state.run, !state.narrated);
+      state.narrated = true;
+    }
     if (final && state.spokenTo >= state.reply.length) break;
   }
 }
@@ -1551,7 +1553,7 @@ async function liveStreamReply(res, run) {
     liveDrainSentences(state, true);
     await liveQueue;
     if (state.reply.trim()) {
-      liveLastReplyNorm = liveNorm(state.reply);
+      liveLastReplyNorm = liveNorm("Tiny Tim said. " + state.reply);
       history.push({ role: "assistant", content: state.reply });
       bubble.innerHTML = md(state.reply);
       addSpeakButton(bubble, state.reply);
@@ -1756,9 +1758,7 @@ if (liveEndBtn) liveEndBtn.addEventListener("click", function () { liveEnd(); })
 </script>
 <script>
 (function(){
-var voiceSel=document.getElementById("voiceSelect");
-if(voiceSel){try{var savedVoice=localStorage.getItem("tinyTimVoice");if(savedVoice&&KOKORO_VOICES.includes(savedVoice))voiceSel.value=savedVoice;}catch(e){}
-voiceSel.addEventListener("change",function(){try{localStorage.setItem("tinyTimVoice",voiceSel.value);}catch(e){}});}
+try{localStorage.setItem("tinyTimVoice","af_heart");}catch(e){}
 var btn=document.getElementById("topMenuBtn"), menu=document.getElementById("topMenu");
 if(btn&&menu){btn.addEventListener("click",function(){menu.hidden=!menu.hidden;});
 document.addEventListener("click",function(e){if(!menu.hidden&&e.target!==btn&&!menu.contains(e.target)){menu.hidden=true;}});}
