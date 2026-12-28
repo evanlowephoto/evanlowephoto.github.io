@@ -143,7 +143,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Ar
 .phone-shell:focus-within .chat-header .agent .avatar-wrap{width:64px;height:64px}
 .phone-shell:focus-within .chat-header .agent .avatar-img,.phone-shell:focus-within .chat-header .agent .avatar-emoji{width:64px;height:64px}
 .messages{padding-top:244px}
-.subscribe-link{pointer-events:auto;position:relative;z-index:31;line-height:1.35;padding:6px 4px}
+.subscribe-link{pointer-events:auto;position:relative;z-index:31;line-height:1.35;padding:6px 4px;background:rgba(10,14,20,.88);border-radius:10px}
 
 /* FLOATING TINY HEAD v5 — Muse-style top: Tiny centre, name pill with status
    line underneath (like Wren's pill), NO Invite button anywhere, and a
@@ -1260,6 +1260,7 @@ function liveStopRecognition() {
 }
 function liveInterrupt() {
   liveRun++;
+  liveResetUtterance();
   if (liveAbort) { try { liveAbort.abort(); } catch (e) {} liveAbort = null; }
   stopSpeaking();
   liveQueue = Promise.resolve();
@@ -1268,6 +1269,7 @@ function liveEnd(message) {
   liveMode = false; liveRecDead = false; liveStartAttempts = 0;
   liveClearTimers();
   liveStopRecognition();
+  liveStopCapture();
   liveInterrupt();
   liveSetUI("idle", "Ready");
   setStatus("idle", "Ready");
@@ -1285,9 +1287,9 @@ function liveAfterTurn() {
   liveGuardUntil = Date.now() + 500;
   liveGateOpenedAt = liveGuardUntil;
   liveInterim = ""; liveHeardFinal = false;
-  liveSetUI("listening", liveRecDead ? "Tap the mic to keep talking" : "Listening\u2026 speak now");
+  liveSetUI("listening", liveRecDead && !liveUseSTT ? "Tap the mic to keep talking" : "Listening\u2026 speak now");
   setTinyAvatar("normal");
-  liveEnsureRecognition();
+  liveEnsureInput();
 }
 function liveArmSilence() {
   if (liveSilenceTimer) clearTimeout(liveSilenceTimer);
@@ -1455,9 +1457,9 @@ function liveStartListening() {
   if (!liveMode) return;
   liveInterim = ""; liveHeardFinal = false; liveRecError = ""; liveSilenceExpired = false;
   liveGuardUntil = 0;
-  liveSetUI("listening", liveRecDead ? "Tap the mic to keep talking" : "Listening\u2026 speak now");
+  liveSetUI("listening", liveRecDead && !liveUseSTT ? "Tap the mic to keep talking" : "Listening\u2026 speak now");
   setTinyAvatar("normal");
-  liveEnsureRecognition();
+  liveEnsureInput();
 }
 function livePlayBlob(blob, run) {
   return Promise.race([
@@ -1560,17 +1562,172 @@ async function liveStreamReply(res, run) {
   }
   return state.reply;
 }
+
+/* ---- Server transcription capture (2026-12-28) ----
+   Evan's 11:48 recording: turn 1 worked, then "Listening... speak
+   now" stayed dead through turn 2, and Apple dictation heard "Tony
+   Tim". iOS webkitSpeechRecognition is the unreliable layer, so the
+   mic is captured directly: getUserMedia stream opened once inside
+   the tap and held for the whole conversation (nothing restarts
+   between turns), PCM voice-activity detection segments each
+   utterance, and the Worker transcribes it with Whisper biased
+   toward "Tiny Tim". Capture is gated by state exactly like
+   recognition was: buffers heard while thinking/speaking (Tiny
+   Tim's own voice) are discarded. Browsers without getUserMedia
+   fall back to the recognition path above. */
+const STT_URL = "https://echo-chat-llama-proxy.evan996.workers.dev/v1/audio/transcriptions";
+let liveUseSTT = false, liveStream = null, liveCtx = null, liveProc = null, liveSrc = null;
+let liveChunks = [], livePreRoll = [], liveInSpeech = false;
+let liveSpeechMs = 0, liveSilenceMs = 0, liveNoiseFloor = 0.005, liveSTTFails = 0;
+function liveCanSTT() {
+  return !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia &&
+            (window.AudioContext || window.webkitAudioContext));
+}
+function liveResetUtterance() {
+  liveChunks = []; livePreRoll = []; liveInSpeech = false;
+  liveSpeechMs = 0; liveSilenceMs = 0;
+}
+function liveStopCapture() {
+  liveResetUtterance();
+  if (liveProc) { try { liveProc.onaudioprocess = null; liveProc.disconnect(); } catch (e) {} liveProc = null; }
+  if (liveSrc) { try { liveSrc.disconnect(); } catch (e) {} liveSrc = null; }
+  if (liveStream) { try { liveStream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {} liveStream = null; }
+  if (liveCtx) { const x = liveCtx; liveCtx = null; try { x.close(); } catch (e) {} }
+}
+function liveEncodeWav(chunks, sampleRate) {
+  let total = 0; chunks.forEach(function (ch) { total += ch.length; });
+  const ratio = sampleRate / 16000;
+  const outLen = Math.floor(total / ratio);
+  const buf = new ArrayBuffer(44 + outLen * 2);
+  const v = new DataView(buf);
+  function wstr(off, s) { for (let i = 0; i < s.length; i++) v.setUint8(off + i, s.charCodeAt(i)); }
+  wstr(0, "RIFF"); v.setUint32(4, 36 + outLen * 2, true); wstr(8, "WAVEfmt ");
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, 16000, true); v.setUint32(28, 32000, true);
+  v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+  wstr(36, "data"); v.setUint32(40, outLen * 2, true);
+  const flat = new Float32Array(total); let o = 0;
+  chunks.forEach(function (ch) { flat.set(ch, o); o += ch.length; });
+  for (let i = 0; i < outLen; i++) {
+    const s = Math.max(-1, Math.min(1, flat[Math.floor(i * ratio)] || 0));
+    v.setInt16(44 + i * 2, s < 0 ? s * 32768 : s * 32767, true);
+  }
+  return new Blob([buf], { type: "audio/wav" });
+}
+async function liveFinishUtterance() {
+  const chunks = liveChunks, rate = liveCtx ? liveCtx.sampleRate : 48000;
+  liveResetUtterance();
+  if (!liveMode || !chunks.length) return;
+  liveSetUI("thinking", "Got it\u2026");
+  let text = "";
+  try {
+    const res = await fetch(STT_URL, {
+      method: "POST",
+      headers: { "Content-Type": "audio/wav" },
+      body: liveEncodeWav(chunks, rate)
+    });
+    if (!res.ok) throw new Error("stt " + res.status);
+    const j = await res.json().catch(function () { return null; });
+    text = j && typeof j.text === "string" ? j.text.trim() : "";
+    liveSTTFails = 0;
+  } catch (e) {
+    liveSTTFails++;
+    if (!liveMode) return;
+    if (liveSTTFails >= 3) {
+      liveEnd("Voice transcription keeps failing. Typing still works \u2014 tap the mic to try voice again.");
+      return;
+    }
+    liveGuardUntil = Date.now() + 300;
+    liveSetUI("listening", "Transcription hiccup \u2014 speak again");
+    setTinyAvatar("normal");
+    return;
+  }
+  if (!liveMode) return;
+  if (!text) {
+    liveGuardUntil = Date.now() + 200;
+    liveSetUI("listening", "Didn\u2019t catch that \u2014 speak now");
+    setTinyAvatar("normal");
+    return;
+  }
+  liveHeardFinal = true;
+  liveSubmittedText = liveNorm(text); liveSubmittedAt = Date.now();
+  inputEl.value = text; autoresize();
+  liveSubmitTranscript();
+}
+function liveOnAudio(ev) {
+  if (!liveMode) return;
+  const data = ev.inputBuffer.getChannelData(0);
+  const bufMs = data.length / ev.inputBuffer.sampleRate * 1000;
+  if (!liveAccepting()) { liveResetUtterance(); return; }
+  let sum = 0;
+  for (let i = 0; i < data.length; i++) sum += data[i] * data[i];
+  const rms = Math.sqrt(sum / data.length);
+  const threshold = Math.max(0.018, liveNoiseFloor * 3.5);
+  if (!liveInSpeech) {
+    liveNoiseFloor = Math.min(0.02, liveNoiseFloor * 0.95 + rms * 0.05);
+    livePreRoll.push(new Float32Array(data));
+    if (livePreRoll.length > 4) livePreRoll.shift();
+    if (rms > threshold) {
+      liveInSpeech = true; liveSpeechMs = bufMs; liveSilenceMs = 0;
+      liveChunks = livePreRoll; livePreRoll = [];
+      liveSetUI("listening", "Listening\u2026 hearing you");
+    }
+    return;
+  }
+  liveChunks.push(new Float32Array(data));
+  if (rms > threshold) { liveSpeechMs += bufMs; liveSilenceMs = 0; }
+  else liveSilenceMs += bufMs;
+  const totalMs = liveSpeechMs + liveSilenceMs;
+  if ((liveSilenceMs >= 900 && liveSpeechMs >= 300) || totalMs >= 30000) {
+    if (liveSpeechMs >= 300) liveFinishUtterance();
+    else liveResetUtterance();
+  }
+}
+async function liveEnsureCapture() {
+  if (!liveMode || liveStream) return;
+  try {
+    liveStream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+    });
+  } catch (e) {
+    if (liveMode) liveEnd("Microphone blocked. Allow microphone access for this site in your browser settings, then tap the mic again.");
+    return;
+  }
+  if (!liveMode) { liveStopCapture(); return; }
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    liveCtx = new AC();
+    if (liveCtx.resume) liveCtx.resume().catch(function () {});
+    liveSrc = liveCtx.createMediaStreamSource(liveStream);
+    liveProc = liveCtx.createScriptProcessor(4096, 1, 1);
+    const mute = liveCtx.createGain(); mute.gain.value = 0;
+    liveProc.onaudioprocess = liveOnAudio;
+    liveSrc.connect(liveProc); liveProc.connect(mute); mute.connect(liveCtx.destination);
+    liveEverHeard = true;
+    if (liveState === "listening")
+      liveSetUI("listening", "Listening\u2026 speak now");
+  } catch (e) {
+    liveStopCapture();
+    if (liveMode) liveEnd("Live voice chat could not start in this browser. Typing still works.");
+  }
+}
+function liveEnsureInput() {
+  if (liveUseSTT) liveEnsureCapture();
+  else liveEnsureRecognition();
+}
+
 if (micBtn) micBtn.addEventListener("click", function () {
   unlockAudio(); /* synchronous, inside the tap, for iOS playback */
   if (!liveMode) {
-    if (!liveSR()) {
+    liveUseSTT = liveCanSTT();
+    if (!liveUseSTT && !liveSR()) {
       addBubble("in", "<p>Live voice chat is not supported in this browser. Open this page in Safari or Chrome, or type instead.</p>", "error");
       return;
     }
-    liveMode = true;
+    liveMode = true; liveSTTFails = 0;
     liveRun++;
     liveStartListening();
-  } else if (liveState === "listening" && liveRecDead) {
+  } else if (liveState === "listening" && liveRecDead && !liveUseSTT) {
     /* Fresh gesture: the one restart iOS always honors. */
     liveRecDead = false; liveStartAttempts = 0;
     liveStopRecognition();
