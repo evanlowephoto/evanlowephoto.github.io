@@ -192,6 +192,19 @@ button{min-height:44px}
       <div class="row" style="margin-top:12px;justify-content:center"><button type="button" class="linkbtn" id="forgotBtn">Forgot password?</button></div>
     </form>
 
+    <div id="consentBox" style="margin:14px 0;text-align:left">
+      <label style="display:flex;gap:10px;align-items:flex-start;font-size:14px;line-height:1.45;cursor:pointer">
+        <input type="checkbox" id="termsConsent" style="width:22px;height:22px;flex:0 0 auto;margin-top:1px">
+        <span>I agree to the <a href="policy.html" target="_blank" rel="noopener">Terms &amp; Website Policy</a> and <a href="policy.html#subscription-terms" target="_blank" rel="noopener">Subscription Terms</a>, and I understand the <a href="policy.html" target="_blank" rel="noopener">Privacy Policy</a>. The free tier stays free; I am only charged if I subscribe.</span>
+      </label>
+      <div id="subConsent" class="hidden" style="margin-top:10px">
+        <label style="display:flex;gap:10px;align-items:flex-start;font-size:14px;line-height:1.45;cursor:pointer">
+          <input type="checkbox" id="subTermsConsent" style="width:22px;height:22px;flex:0 0 auto;margin-top:1px">
+          <span><strong>Subscription:</strong> I agree that $4.99 will be charged every month to my payment method and renews automatically until I cancel. I can cancel anytime online from the chat menu (Manage subscription) or by emailing elowe7385@gmail.com; cancellation stops the next renewal and access continues to the end of the paid month. No refund for a partial month except where required by law. Taxes may apply.</span>
+        </label>
+      </div>
+    </div>
+
     <button type="button" class="secondary" id="googleBtn">Continue with Google</button>
 
     <div class="msg error" id="errorMsg" role="alert"></div>
@@ -201,6 +214,7 @@ button{min-height:44px}
   <div class="card hidden" id="signedInCard">
     <p class="sub" id="signedInText"></p>
     <button type="button" class="primary" id="continueBtn">Continue to chat</button>
+    <button type="button" class="secondary" id="manageSubBtn">Manage subscription / cancel online</button>
     <button type="button" class="secondary" id="signOutBtn">Sign out</button>
     <p class="note" id="continueNote"></p>
   </div>
@@ -239,7 +253,35 @@ try {
     sessionStorage.getItem("tinyNextSubscribe") === "1";
 } catch (e) { wantsSubscribe = false; }
 var subscribeStarted = false;
+var TERMS_VERSION = "2026-12-28-sub1";
+var wantsManage = false;
+try { wantsManage = new URLSearchParams(window.location.search).get("next") === "manage"; } catch(e) {}
+function termsChecked(){ var c=document.getElementById("termsConsent"); return !!(c && c.checked); }
+function subTermsChecked(){ var c=document.getElementById("subTermsConsent"); return !!(c && c.checked); }
+function requireConsent(forSubscribe){
+  if(!termsChecked()){ showError("Please tick the box agreeing to the Terms and Privacy Policy first."); return false; }
+  if(forSubscribe && !subTermsChecked()){ showError("Please tick the subscription box agreeing to the $4.99/month automatic renewal first."); return false; }
+  return true;
+}
+function recordConsent(user, type){
+  if(!user || !user.getIdToken) return Promise.resolve();
+  return user.getIdToken().then(function(tok){
+    return fetch("https://erl-print-orders.evan996.workers.dev/consent",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({id_token:tok,type:type,terms_version:TERMS_VERSION})});
+  }).catch(function(){});
+}
+function startManage(user){
+  if(!user) return;
+  showSuccess("Signed in as " + user.email + ". Opening subscription manager\u2026");
+  user.getIdToken().then(function(tok){
+    return fetch("https://erl-print-orders.evan996.workers.dev/billing-portal",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({id_token:tok})});
+  }).then(function(r){return r.json();}).then(function(d){
+    if(d && typeof d.url==="string" && d.url.indexOf("https://billing.stripe.com/")===0) window.location.href=d.url;
+    else showError(d && d.error==="no_subscription" ? "No active subscription was found on this account." : "Subscription manager could not open. Please try again.");
+  }).catch(function(){ showError("Subscription manager could not open. Check your connection and try again."); });
+}
+try { if(wantsSubscribe) document.getElementById("subConsent").classList.remove("hidden"); } catch(e) {}
 function startSubscribe(user) {
+  if(!requireConsent(true)) { subscribeStarted=false; return; }
   if (subscribeStarted || !user) return;
   subscribeStarted = true;
   try { sessionStorage.removeItem("tinyNextSubscribe"); } catch (e) {}
@@ -248,7 +290,7 @@ function startSubscribe(user) {
     return fetch("https://erl-print-orders.evan996.workers.dev/subscribe", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id_token: tok })
+      body: JSON.stringify({ id_token: tok, consent: true, terms_version: TERMS_VERSION })
     });
   }).then(function (res) { return res.json(); }).then(function (data) {
     if (data && typeof data.url === "string" && data.url.indexOf("https://checkout.stripe.com/") === 0) {
@@ -324,7 +366,7 @@ if (!isPlaceholder) {
         authCard.classList.add("hidden");
         signedInCard.classList.remove("hidden");
         signedInText.textContent = "Signed in as " + user.email + ".";
-        if (wantsSubscribe) startSubscribe(user);
+        if (wantsManage) startManage(user); else if (wantsSubscribe) startSubscribe(user);
       } else {
         signedInCard.classList.add("hidden");
         authCard.classList.remove("hidden");
@@ -367,8 +409,10 @@ document.getElementById("authForm").addEventListener("submit", function (ev) {
   var password = document.getElementById("password").value;
   if (!email || !password) { showError("Enter an email and a password."); return; }
   if (isSignUp && !validPassword(password)) { showError("Password must be at least 12 characters, with an uppercase letter, a lowercase letter, a number, and a special character."); return; }
+  if ((isSignUp || wantsSubscribe) && !requireConsent(wantsSubscribe)) return;
   var action = isSignUp ? createUserWithEmailAndPassword(auth, email, password) : signInWithEmailAndPassword(auth, email, password);
   action.then(function (cred) {
+    if (isSignUp) recordConsent(cred.user, "signup");
     showSuccess("Signed in as " + cred.user.email + ".");
   }).catch(function (e) {
     showError(friendlyAuthError(e, isSignUp));
@@ -394,6 +438,11 @@ if (auth) {
       sessionStorage.removeItem("tinyGoogleRedirectPending");
     } catch (err) { pending = false; }
     if (cred && cred.user) {
+      try {
+        if (sessionStorage.getItem("tinyTermsConsent") === TERMS_VERSION) { document.getElementById("termsConsent").checked = true; recordConsent(cred.user, "signup"); }
+        if (sessionStorage.getItem("tinySubConsent") === TERMS_VERSION) document.getElementById("subTermsConsent").checked = true;
+        sessionStorage.removeItem("tinyTermsConsent"); sessionStorage.removeItem("tinySubConsent");
+      } catch(e) {}
       if (wantsSubscribe) { startSubscribe(cred.user); return; }
       showSuccess("Signed in as " + cred.user.email + ". Taking you to chat\u2026");
       window.location.replace("chat.html?v=20261228c");
@@ -411,6 +460,8 @@ if (auth) {
 document.getElementById("googleBtn").addEventListener("click", function () {
   if (isPlaceholder || !auth || !provider) { showError(configMissingMessage()); return; }
   clearMessages();
+  if (!requireConsent(wantsSubscribe)) return;
+  try { sessionStorage.setItem("tinyTermsConsent", TERMS_VERSION); if(wantsSubscribe) sessionStorage.setItem("tinySubConsent", TERMS_VERSION); } catch(e) {}
   var btn = this;
   btn.disabled = true;
   btn.textContent = "Redirecting to Google\u2026";
@@ -437,6 +488,33 @@ document.getElementById("signOutBtn").addEventListener("click", function () {
   if (!auth) { return; }
   signOut(auth).catch(function (e) { showError("Sign-out failed. Please try again."); });
 });
+</script>
+<script>
+document.addEventListener("click",function(e){
+  if(e.target && e.target.id==="manageSubBtn"){ window.location.href="tiny-signin.html?v=20261228c&next=manage"; }
+});
+</script>
+<script>
+(function(){
+  try {
+    if (new URLSearchParams(window.location.search).get("next")==="subscribe" || sessionStorage.getItem("tinyNextSubscribe")==="1")
+      document.getElementById("subConsent").classList.remove("hidden");
+  } catch(e) {}
+  document.addEventListener("click", function(e){
+    if (!e.target || e.target.id !== "googleBtn") return;
+    var t=document.getElementById("termsConsent"), st=document.getElementById("subTermsConsent");
+    var sub=document.getElementById("subConsent");
+    var needSub = sub && !sub.classList.contains("hidden");
+    if ((t && !t.checked) || (needSub && st && !st.checked)) {
+      e.preventDefault(); e.stopImmediatePropagation();
+      var err=document.getElementById("errorMsg");
+      if (err) { err.textContent = (t && !t.checked)
+        ? "Please tick the box agreeing to the Terms and Privacy Policy first."
+        : "Please tick the subscription box agreeing to the $4.99/month automatic renewal first.";
+        err.classList.add("show"); }
+    }
+  }, true);
+})();
 </script>
 </body>
 </html>

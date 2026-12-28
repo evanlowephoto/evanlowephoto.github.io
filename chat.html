@@ -351,6 +351,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Ar
 <button type="button" id="menuNewChat">New chat</button>
 <button type="button" id="menuSignIn">Sign in</button>
 <button type="button" id="menuSignOut" hidden>Sign out</button>
+<button type="button" id="menuManageSub">Manage subscription / cancel</button>
 </div>
 <div class="phone-shell" role="main" aria-label="Chat with Tiny Tim">
     <div class="chat-header">
@@ -365,6 +366,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Ar
     <div class="time-label" id="gateBar" style="font-size:12.5px;color:var(--muted)">Checking sign-in&hellip;</div>
     <div class="time-label" id="timeLabel"></div>
     <a class="subscribe-link" href="tiny-signin.html?v=20261228c&next=subscribe">Subscribe — unlimited Tiny Tim + Monty, $4.99/month (sign in first)</a>
+    <p class="sub-terms" style="text-align:center;font-size:12px;line-height:1.45;margin:2px 12px 6px">$4.99 is charged every month to your payment method and renews automatically until you cancel. Cancel anytime online from the chat menu (Manage subscription), the link in your receipt email, or by emailing elowe7385@gmail.com; cancellation stops the next renewal and unlimited access continues to the end of the paid month. No refund for a partial month except where required by law. Taxes may apply. We will email at least 30 days before any price change. Unlimited chats are subject to fair-use and abuse limits in the <a href="policy.html#subscription-terms">Subscription Terms</a>.</p>
     </div>
     <div class="messages" id="messages" aria-live="polite"></div>
     <div class="thumb-strip" id="thumbStrip" hidden></div>
@@ -1801,6 +1803,25 @@ try {
   gateAuthReady = true;
   gateRefreshBar();
 }
+</script>
+<script>
+(function(){
+  var b=document.getElementById("menuManageSub");
+  if(!b) return;
+  b.addEventListener("click",function(){
+    var menu=document.getElementById("topMenu"); if(menu) menu.hidden=true;
+    // Reuse the page's Firebase auth if exposed; otherwise route to sign-in with next=manage.
+    var user = window.__tinyUser || null;
+    if(!user || !user.getIdToken){ window.location.href="tiny-signin.html?v=20261228c&next=manage"; return; }
+    b.disabled=true; b.textContent="Opening subscription manager\u2026";
+    user.getIdToken().then(function(tok){
+      return fetch("https://erl-print-orders.evan996.workers.dev/billing-portal",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({id_token:tok})});
+    }).then(function(r){return r.json();}).then(function(d){
+      if(d && typeof d.url==="string" && d.url.indexOf("https://billing.stripe.com/")===0){ window.location.href=d.url; }
+      else { b.disabled=false; b.textContent="Manage subscription / cancel"; alert(d && d.error==="no_subscription" ? "No active subscription was found on this account." : "Subscription manager could not open. Please try again."); }
+    }).catch(function(){ b.disabled=false; b.textContent="Manage subscription / cancel"; alert("Subscription manager could not open. Check your connection and try again."); });
+  });
+})();
 </script>
 </body>
 </html>
