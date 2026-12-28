@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://www.gstatic.com; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self' https://www.gstatic.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://tiny-tim-e6f1e.firebaseapp.com; frame-src https://tiny-tim-e6f1e.firebaseapp.com https://accounts.google.com; object-src 'none'; base-uri 'self'; form-action 'self' https://tiny-tim-e6f1e.firebaseapp.com https://accounts.google.com;">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://www.gstatic.com https://apis.google.com; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self' https://www.gstatic.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com https://tiny-tim-e6f1e.firebaseapp.com; frame-src https://tiny-tim-e6f1e.firebaseapp.com https://accounts.google.com https://apis.google.com; object-src 'none'; base-uri 'self'; form-action 'self' https://tiny-tim-e6f1e.firebaseapp.com https://accounts.google.com;">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Tiny Tim — Sign in</title>
 <style>
@@ -102,18 +102,40 @@ var isSignUp = false;
 var auth = null;
 var provider = null;
 
-function friendlyAuthError(e, signingUp) {
+// Credential codes must never be shown: distinguishing them would leak
+// whether an account exists. Every other Firebase code is a fixed
+// "auth/<word>" string from the SDK, safe to surface for diagnosis.
+var CREDENTIAL_CODES = {
+  "auth/invalid-credential": 1, "auth/user-not-found": 1,
+  "auth/wrong-password": 1, "auth/email-already-in-use": 1,
+  "auth/user-disabled": 1, "auth/invalid-login-credentials": 1
+};
+function safeErrorCode(e) {
   var code = (e && e.code) || "";
-  if (code === "auth/too-many-requests") return "Too many attempts. Please wait a little while and try again.";
-  if (code === "auth/invalid-email") return "That email address doesn't look right. Check it and try again.";
-  if (code === "auth/weak-password") return "Password must be at least 12 characters, with an uppercase letter, a lowercase letter, a number, and a special character.";
-  if (code === "auth/network-request-failed") return "Network problem. Check your connection and try again.";
-  if (code === "auth/unauthorized-domain") return "Google sign-in is not enabled for this website address yet. Please use email sign-in for now.";
-  if (code === "auth/operation-not-allowed") return "Google sign-in is not enabled yet. Please use email sign-in for now.";
-  if (code === "auth/account-exists-with-different-credential") return "That email already has an account. Sign in with email and password instead.";
+  if (!/^auth\/[a-z][a-z-]{1,60}$/.test(code)) return "";
+  if (CREDENTIAL_CODES[code]) return "";
+  return code;
+}
+function friendlyAuthError(e, signingUp, isGoogle) {
+  var code = (e && e.code) || "";
+  var msg = "";
+  if (code === "auth/too-many-requests") msg = "Too many attempts. Please wait a little while and try again.";
+  else if (code === "auth/invalid-email") msg = "That email address doesn't look right. Check it and try again.";
+  else if (code === "auth/weak-password") msg = "Password must be at least 12 characters, with an uppercase letter, a lowercase letter, a number, and a special character.";
+  else if (code === "auth/network-request-failed") msg = "Network problem. Check your connection and try again.";
+  else if (code === "auth/unauthorized-domain") msg = "Google sign-in is not enabled for this website address yet. Please use email sign-in for now.";
+  else if (code === "auth/operation-not-allowed") msg = "Google sign-in is not enabled yet. Please use email sign-in for now.";
+  else if (code === "auth/account-exists-with-different-credential") msg = "That email already has an account. Sign in with email and password instead.";
+  else if (code === "auth/web-storage-unsupported") msg = "This browser is blocking the storage Google sign-in needs. Try email sign-in, or open this page in your regular browser.";
+  else if (code === "auth/internal-error") msg = "Google sign-in hit an internal error before it could open. Please try email sign-in for now.";
+  else if (code === "auth/invalid-api-key" || code === "auth/app-not-authorized" || code === "auth/invalid-oauth-client-id") msg = "Google sign-in is misconfigured for this site. Please use email sign-in for now.";
+  else if (code === "auth/no-auth-event" || code === "auth/invalid-auth-event") msg = "Google sign-in returned without finishing. Please try again, or use email sign-in.";
   // Deliberately no distinction between unknown email / wrong password /
   // existing account: the exact reason must not leak whether an account exists.
-  return signingUp ? "Couldn't create the account. Please try again." : "Sign-in failed. Check your email and password and try again.";
+  else if (isGoogle) msg = "Google sign-in failed. Please try again, or use email sign-in.";
+  else msg = signingUp ? "Couldn't create the account. Please try again." : "Sign-in failed. Check your email and password and try again.";
+  var shown = safeErrorCode(e);
+  return shown ? msg + " (error code: " + shown + ")" : msg;
 }
 function showError(text) {
   successMsg.classList.remove("show");
@@ -202,11 +224,24 @@ document.getElementById("forgotBtn").addEventListener("click", function () {
 
 if (auth) {
   getRedirectResult(auth).then(function (cred) {
+    var pending = false;
+    try {
+      pending = sessionStorage.getItem("tinyGoogleRedirectPending") === "1";
+      sessionStorage.removeItem("tinyGoogleRedirectPending");
+    } catch (err) { pending = false; }
     if (cred && cred.user) {
       showSuccess("Signed in as " + cred.user.email + ". Taking you to chat\u2026");
       window.location.replace("chat.html");
+    } else if (pending) {
+      // We left for Google and came back with no user and no error: the
+      // cross-site auth handler's storage was partitioned/blocked, or the
+      // chooser was abandoned. Say so instead of looking like nothing happened.
+      showError("Google sign-in returned without finishing. Please try again, or use email sign-in. (error code: auth/no-auth-event)");
     }
-  }).catch(function (e) { showError(friendlyAuthError(e, false)); });
+  }).catch(function (e) {
+    try { sessionStorage.removeItem("tinyGoogleRedirectPending"); } catch (err) {}
+    showError(friendlyAuthError(e, false, true));
+  });
 }
 document.getElementById("googleBtn").addEventListener("click", function () {
   if (isPlaceholder || !auth || !provider) { showError(configMissingMessage()); return; }
@@ -218,12 +253,14 @@ document.getElementById("googleBtn").addEventListener("click", function () {
   // single-tab webviews block Firebase popups, which surfaced as a generic
   // "Google sign-in failed" with no chooser. A top-level redirect works there.
   // Explicit local persistence so the session survives the round trip back.
+  try { sessionStorage.setItem("tinyGoogleRedirectPending", "1"); } catch (err) {}
   setPersistence(auth, browserLocalPersistence).catch(function () { return null; }).then(function () {
     return signInWithRedirect(auth, provider);
   }).catch(function (e) {
+    try { sessionStorage.removeItem("tinyGoogleRedirectPending"); } catch (err) {}
     btn.disabled = false;
     btn.textContent = "Continue with Google";
-    showError(friendlyAuthError(e, false));
+    showError(friendlyAuthError(e, false, true));
   });
 });
 
