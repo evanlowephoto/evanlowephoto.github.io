@@ -920,7 +920,7 @@ async function send(opts) {
   const run = liveRun;
   if (!gateAuthReady) { addBubble("in", "<p>Checking sign-in, please try again in a moment.</p>", "error"); if (voiceTurn && liveMode) liveAfterTurn(); return; }
   stopSpeaking();
-  if (liveMode && !voiceTurn) liveStopRecognition();
+  /* recognition session stays open; results gated by state */
   setTinyAvatar("thinking");
   const text = inputEl.value.trim();
   if ((!text && !pendingImages.length && !pendingFiles.length) || sendBtn.disabled) { setTinyAvatar("normal"); return; }
@@ -1213,6 +1213,24 @@ const liveEndBtn = document.getElementById("liveEndBtn");
 let liveMode = false, liveState = "idle", liveRec = null, liveRun = 0;
 let liveInterim = "", liveHeardFinal = false, liveRecError = "";
 let liveSilenceTimer = null, liveRestartTimer = null, liveSilenceExpired = false;
+/* One recognition session for the whole live conversation. iOS
+   Safari starts webkitSpeechRecognition reliably inside the mic
+   tap, but a programmatic restart after Tiny Tim speaks can come
+   up dead while the UI says Listening (Evan: worked once, then
+   stopped). So the session is continuous and never stopped between
+   turns; results are gated by state instead -- anything heard
+   while thinking/speaking (including Tiny Tim's own voice) is
+   discarded. If iOS ends the session anyway, restart is retried
+   with backoff and an onstart watchdog; if that fails, the bar
+   asks for one mic tap (a fresh gesture) instead of lying. */
+let liveRecRunning = false, liveRecDead = false, liveEverHeard = false;
+let liveStartAttempts = 0, liveGuardUntil = 0, liveWatchdog = null;
+let liveSubmittedText = "", liveSubmittedAt = 0, liveGateOpenedAt = 0;
+let liveLastReplyNorm = "", livePendingFinal = "";
+function liveNorm(t) { return String(t || "").toLowerCase().replace(/[^a-z0-9 ]/g, "").replace(/\s+/g, " ").trim(); }
+function liveAccepting() {
+  return liveMode && liveState === "listening" && Date.now() >= liveGuardUntil;
+}
 let liveAbort = null, liveQueue = Promise.resolve();
 function liveSR() { return window.SpeechRecognition || window.webkitSpeechRecognition || null; }
 function liveSetUI(state, text) {
@@ -1233,11 +1251,12 @@ function liveSetUI(state, text) {
 function liveClearTimers() {
   if (liveSilenceTimer) { clearTimeout(liveSilenceTimer); liveSilenceTimer = null; }
   if (liveRestartTimer) { clearTimeout(liveRestartTimer); liveRestartTimer = null; }
+  if (liveWatchdog) { clearTimeout(liveWatchdog); liveWatchdog = null; }
 }
 function liveStopRecognition() {
-  const rec = liveRec; liveRec = null;
-  if (rec) { try { rec.onresult = null; rec.onerror = null; rec.onend = null; } catch (e) {}
-             try { rec.stop(); } catch (e) {} }
+  const rec = liveRec; liveRec = null; liveRecRunning = false;
+  if (rec) { try { rec.onresult = null; rec.onerror = null; rec.onend = null; rec.onstart = null; } catch (e) {}
+             try { rec.abort ? rec.abort() : rec.stop(); } catch (e) {} }
 }
 function liveInterrupt() {
   liveRun++;
@@ -1246,7 +1265,7 @@ function liveInterrupt() {
   liveQueue = Promise.resolve();
 }
 function liveEnd(message) {
-  liveMode = false;
+  liveMode = false; liveRecDead = false; liveStartAttempts = 0;
   liveClearTimers();
   liveStopRecognition();
   liveInterrupt();
@@ -1258,10 +1277,17 @@ function liveEnd(message) {
 function liveAfterTurn() {
   if (!liveMode) return;
   if (!gateOwner && gateCount() >= GATE_LIMIT) { liveEnd(); return; }
-  liveClearTimers();
-  liveRestartTimer = setTimeout(function () {
-    if (liveMode && liveState !== "listening") liveStartListening();
-  }, 350);
+  /* The recognition session stayed open through the reply; just
+     reopen the gate after a short guard so the tail of Tiny Tim's
+     voice is not transcribed as the visitor. No restart needed
+     unless iOS killed the session, which liveEnsureRecognition
+     detects and retries. */
+  liveGuardUntil = Date.now() + 500;
+  liveGateOpenedAt = liveGuardUntil;
+  liveInterim = ""; liveHeardFinal = false;
+  liveSetUI("listening", liveRecDead ? "Tap the mic to keep talking" : "Listening\u2026 speak now");
+  setTinyAvatar("normal");
+  liveEnsureRecognition();
 }
 function liveArmSilence() {
   if (liveSilenceTimer) clearTimeout(liveSilenceTimer);
@@ -1273,8 +1299,8 @@ function liveArmSilence() {
     liveSilenceExpired = true;
     if (liveMode && !liveHeardFinal && liveInterim.trim()) {
       liveHeardFinal = true;
+      liveSubmittedText = liveNorm(liveInterim); liveSubmittedAt = Date.now();
       inputEl.value = liveInterim.trim(); autoresize();
-      liveStopRecognition();
       liveSubmitTranscript();
     }
   }, 1400);
@@ -1291,80 +1317,147 @@ function liveSubmitTranscript() {
   setTinyAvatar("thinking");
   send({ voice: true });
 }
-function liveStartListening() {
-  if (!liveMode) return;
+function liveScheduleRestart(delay) {
+  if (liveRestartTimer) clearTimeout(liveRestartTimer);
+  liveRestartTimer = setTimeout(function () {
+    liveRestartTimer = null;
+    if (liveMode && !liveRecRunning) liveEnsureRecognition(true);
+  }, delay);
+}
+function liveEnsureRecognition(isRetry) {
+  if (!liveMode || liveRecRunning) return;
   const SR = liveSR();
   if (!SR) { liveEnd("Live voice chat is not supported in this browser. Open this page in Safari or Chrome, or type instead."); return; }
-  liveStopRecognition();
-  liveInterim = ""; liveHeardFinal = false; liveRecError = ""; liveSilenceExpired = false;
-  let rec;
-  try { rec = new SR(); } catch (e) { liveEnd("Live voice chat could not start in this browser. Typing still works."); return; }
-  liveRec = rec;
-  rec.lang = "en-US";
-  rec.interimResults = true;
-  rec.continuous = false;
-  try { rec.maxAlternatives = 1; } catch (e) {}
-  rec.onresult = function (ev) {
-    let interim = "", finalText = "";
-    for (let i = ev.resultIndex || 0; i < ev.results.length; i++) {
-      const r = ev.results[i];
-      const t = (r && r[0] && r[0].transcript) || "";
-      if (r && r.isFinal) finalText += t; else interim += t;
-    }
-    if (interim && interim.trim() !== liveInterim.trim()) {
-      /* Only a CHANGED transcript re-arms the silence timer. iOS can
-         repeat the same interim result; re-arming on repeats would
-         postpone auto-send forever. */
-      liveInterim = interim;
-      inputEl.value = interim; autoresize();
-      liveSetUI("listening", "Listening\u2026 " + interim);
-      liveArmSilence();
-    }
-    if (finalText.trim()) {
-      liveHeardFinal = true;
-      inputEl.value = finalText.trim(); autoresize();
-      liveClearTimers();
-      liveStopRecognition();
-      liveSubmitTranscript();
-    }
-  };
-  rec.onerror = function (ev) {
-    liveRecError = (ev && ev.error) || "";
-    if (liveRecError === "not-allowed" || liveRecError === "service-not-allowed") {
-      liveEnd("Microphone blocked. Allow microphone access for this site in your browser settings, then tap the mic again.");
-    } else if (liveRecError === "network") {
-      liveSetUI("listening", "Speech service hiccup \u2014 still listening\u2026");
-    }
-    /* no-speech / aborted: onend restarts the session below. */
-  };
-  rec.onend = function () {
-    if (liveRec === rec) liveRec = null;
-    if (!liveMode || liveHeardFinal) return;
-    if (liveInterim.trim()) {
-      /* Session ended with words pending and no final (iOS): that
-         IS the end of the turn — send it, never restart and strand
-         the transcript in the input box. */
-      liveHeardFinal = true;
-      inputEl.value = liveInterim.trim(); autoresize();
-      liveSubmitTranscript();
+  if (!liveRec) {
+    try { liveRec = new SR(); } catch (e) { liveEnd("Live voice chat could not start in this browser. Typing still works."); return; }
+    const rec = liveRec;
+    rec.lang = "en-US";
+    rec.interimResults = true;
+    rec.continuous = true; /* one session, gated by state */
+    try { rec.maxAlternatives = 1; } catch (e) {}
+    rec.onstart = function () {
+      if (liveRec !== rec) return;
+      liveRecRunning = true; liveRecDead = false;
+      liveStartAttempts = 0;
+      if (liveWatchdog) { clearTimeout(liveWatchdog); liveWatchdog = null; }
+      if (liveMode && liveState === "listening")
+        liveSetUI("listening", "Listening\u2026 speak now");
+    };
+    rec.onresult = function (ev) {
+      if (liveRec !== rec) return;
+      liveEverHeard = true;
+      let interim = "", finalText = "";
+      for (let i = ev.resultIndex || 0; i < ev.results.length; i++) {
+        const r = ev.results[i];
+        const t = (r && r[0] && r[0].transcript) || "";
+        if (r && r.isFinal) finalText += t; else interim += t;
+      }
+      if (!liveAccepting()) {
+        /* Thinking/speaking: discard, incl. Tiny Tim echo. But a
+           final landing in the short post-reply guard may be the
+           visitor starting fast: hold it, submit when the guard
+           lifts unless it is echo of the reply just spoken. */
+        if (liveMode && liveState === "listening" && finalText.trim() &&
+            liveNorm(finalText) !== liveSubmittedText &&
+            !(liveLastReplyNorm && liveLastReplyNorm.includes(liveNorm(finalText)))) {
+          livePendingFinal = finalText.trim();
+          setTimeout(function () {
+            if (liveMode && liveState === "listening" && livePendingFinal) {
+              const t = livePendingFinal; livePendingFinal = "";
+              liveHeardFinal = true;
+              liveSubmittedText = liveNorm(t); liveSubmittedAt = Date.now();
+              inputEl.value = t; autoresize();
+              liveSubmitTranscript();
+            }
+          }, Math.max(50, liveGuardUntil - Date.now() + 50));
+        }
+        return;
+      }
+      /* Late duplicate of the just-sent turn vs genuinely repeating
+         the phrase: duplicates land within ~2.5s of the gate
+         reopening; a real repeat takes longer to say. */
+      const dupWindow = Date.now() - liveGateOpenedAt < 2500;
+      const dupFinal = finalText.trim() && liveNorm(finalText) === liveSubmittedText && dupWindow;
+      if (interim && interim.trim() !== liveInterim.trim() &&
+          !(dupWindow && liveNorm(interim) === liveSubmittedText)) {
+        /* Only a CHANGED transcript re-arms the silence timer. iOS can
+           repeat the same interim result; re-arming on repeats would
+           postpone auto-send forever. */
+        liveInterim = interim;
+        inputEl.value = interim; autoresize();
+        liveSetUI("listening", "Listening\u2026 " + interim);
+        liveArmSilence();
+      }
+      if (finalText.trim() && !dupFinal) {
+        liveHeardFinal = true;
+        liveSubmittedText = liveNorm(finalText); liveSubmittedAt = Date.now();
+        inputEl.value = finalText.trim(); autoresize();
+        if (liveSilenceTimer) { clearTimeout(liveSilenceTimer); liveSilenceTimer = null; }
+        liveSubmitTranscript();
+      }
+    };
+    rec.onerror = function (ev) {
+      if (liveRec !== rec) return;
+      liveRecError = (ev && ev.error) || "";
+      if (liveRecError === "not-allowed" || liveRecError === "service-not-allowed") {
+        if (!liveEverHeard) {
+          liveEnd("Microphone blocked. Allow microphone access for this site in your browser settings, then tap the mic again.");
+        } else {
+          /* Restart outside a gesture refused by iOS: ask for a tap. */
+          liveRecRunning = false; liveRecDead = true;
+          if (liveMode && liveState === "listening")
+            liveSetUI("listening", "Tap the mic to keep talking");
+        }
+      } else if (liveRecError === "network") {
+        if (liveMode && liveState === "listening")
+          liveSetUI("listening", "Speech service hiccup \u2014 still listening\u2026");
+      }
+      /* no-speech / aborted: onend restarts the session below. */
+    };
+    rec.onend = function () {
+      if (liveRec !== rec) return;
+      liveRecRunning = false;
+      if (!liveMode) return;
+      if (liveAccepting() && liveInterim.trim() && !liveHeardFinal) {
+        /* Session ended with words pending and no final (iOS): that
+           IS the end of the turn — send it, never strand it. */
+        liveHeardFinal = true;
+        liveSubmittedText = liveNorm(liveInterim); liveSubmittedAt = Date.now();
+        inputEl.value = liveInterim.trim(); autoresize();
+        liveSubmitTranscript();
+      }
+      /* iOS ends sessions on its own; reopen with backoff. The
+         session is kept alive in every state so the next turn
+         never depends on a post-playback restart. */
+      liveScheduleRestart(300);
+    };
+  }
+  liveStartAttempts++;
+  try { liveRec.start(); } catch (e) { /* already running or refused */ }
+  if (liveWatchdog) clearTimeout(liveWatchdog);
+  liveWatchdog = setTimeout(function () {
+    liveWatchdog = null;
+    if (!liveMode || liveRecRunning) return;
+    /* start() silently dead (iOS post-playback restart): abort,
+       drop the instance, retry fresh with backoff; after four
+       tries ask for one mic tap instead of pretending. */
+    liveStopRecognition();
+    if (liveStartAttempts >= 4) {
+      liveRecDead = true; liveStartAttempts = 0;
+      if (liveState === "listening")
+        liveSetUI("listening", "Tap the mic to keep talking");
       return;
     }
-    if (liveState === "listening" && liveRecError !== "not-allowed" && liveRecError !== "service-not-allowed") {
-      /* iOS ends recognition sessions on its own; reopen the mic. */
-      liveClearTimers();
-      liveRestartTimer = setTimeout(function () {
-        if (liveMode && liveState === "listening") liveStartListening();
-      }, 300);
-    }
-  };
-  liveSetUI("listening", "Listening\u2026 speak now");
+    liveScheduleRestart([400, 900, 1800][Math.min(liveStartAttempts - 1, 2)] || 900);
+  }, 1500);
+}
+function liveStartListening() {
+  if (!liveMode) return;
+  liveInterim = ""; liveHeardFinal = false; liveRecError = ""; liveSilenceExpired = false;
+  liveGuardUntil = 0;
+  liveSetUI("listening", liveRecDead ? "Tap the mic to keep talking" : "Listening\u2026 speak now");
   setTinyAvatar("normal");
-  try { rec.start(); } catch (e) {
-    liveClearTimers();
-    liveRestartTimer = setTimeout(function () {
-      if (liveMode && liveState === "listening") liveStartListening();
-    }, 800);
-  }
+  liveEnsureRecognition();
 }
 function livePlayBlob(blob, run) {
   return Promise.race([
@@ -1459,6 +1552,7 @@ async function liveStreamReply(res, run) {
     liveDrainSentences(state, true);
     await liveQueue;
     if (state.reply.trim()) {
+      liveLastReplyNorm = liveNorm(state.reply);
       history.push({ role: "assistant", content: state.reply });
       bubble.innerHTML = md(state.reply);
       addSpeakButton(bubble, state.reply);
@@ -1476,12 +1570,19 @@ if (micBtn) micBtn.addEventListener("click", function () {
     liveMode = true;
     liveRun++;
     liveStartListening();
+  } else if (liveState === "listening" && liveRecDead) {
+    /* Fresh gesture: the one restart iOS always honors. */
+    liveRecDead = false; liveStartAttempts = 0;
+    liveStopRecognition();
+    liveStartListening();
   } else if (liveState === "listening") {
     liveEnd();
   } else {
     /* Thinking or speaking: interrupt Tiny Tim and talk. */
     liveInterrupt();
+    liveGuardUntil = Date.now() + 400;
     liveStartListening();
+    liveGuardUntil = Date.now() + 400;
   }
 });
 if (liveEndBtn) liveEndBtn.addEventListener("click", function () { liveEnd(); });
