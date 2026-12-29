@@ -1225,8 +1225,8 @@ let liveTokenPromise = null; /* ID token fetched in parallel with transcription 
    grace before a turn ends, paid for by trimming the trailing silence
    out of the transcription upload and starting voice on the first
    phrase, so the reply still starts sooner overall. */
-const LIVE_END_SILENCE_MS = 1150;      /* was 900 */
-const LIVE_FALLBACK_SILENCE_MS = 1650; /* was 1400, browser-recognition path */
+const LIVE_END_SILENCE_MS = 1400;      /* was 1150 live 2026-12-29; +250ms thinking grace per Evan iPhone feedback, was 900 before that */
+const LIVE_FALLBACK_SILENCE_MS = 1900; /* was 1650, +250ms to match; browser-recognition path, was 1400 before that */
 const LIVE_TAIL_KEEP_MS = 200;         /* silence kept after last word in upload */
 let liveLastReplyNorm = "", livePendingFinal = "";
 function liveNorm(t) { return String(t || "").toLowerCase().replace(/[^a-z0-9 ]/g, "").replace(/\s+/g, " ").trim(); }
