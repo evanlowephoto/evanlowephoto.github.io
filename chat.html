@@ -6,6 +6,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
 <link rel="icon" href="data:,">
+<link rel="preconnect" href="https://echo-chat-llama-proxy.evan996.workers.dev" crossorigin>
 <title>Tiny Tim — Chat</title>
 <style>
 :root{
@@ -969,7 +970,8 @@ async function send(opts) {
        against Google JWKS for tiny-tim-e6f1e. No bare UID is sent —
        a bare UID is not proof of identity. If no token is available
        the Worker falls back to the visitor bucket. */
-    var idTok = await getGateIdToken();
+    var idTok = (voiceTurn && liveTokenPromise) ? await liveTokenPromise : await getGateIdToken();
+    if (voiceTurn) liveTokenPromise = null;
     if (idTok) payload.tiny_tim_id_token = idTok;
     if (voiceTurn) { try { liveAbort = new AbortController(); } catch (e) { liveAbort = null; } }
     let res = await fetch(WORKER_URL, {
@@ -1218,6 +1220,14 @@ let liveSilenceTimer = null, liveRestartTimer = null, liveSilenceExpired = false
 let liveRecRunning = false, liveRecDead = false, liveEverHeard = false;
 let liveStartAttempts = 0, liveGuardUntil = 0, liveWatchdog = null;
 let liveSubmittedText = "", liveSubmittedAt = 0, liveGateOpenedAt = 0;
+let liveTokenPromise = null; /* ID token fetched in parallel with transcription (2026-12-29 latency) */
+/* Turn-taking (Evan, 2026-12-28/29): a very small extra thinking-pause
+   grace before a turn ends, paid for by trimming the trailing silence
+   out of the transcription upload and starting voice on the first
+   phrase, so the reply still starts sooner overall. */
+const LIVE_END_SILENCE_MS = 1150;      /* was 900 */
+const LIVE_FALLBACK_SILENCE_MS = 1650; /* was 1400, browser-recognition path */
+const LIVE_TAIL_KEEP_MS = 200;         /* silence kept after last word in upload */
 let liveLastReplyNorm = "", livePendingFinal = "";
 function liveNorm(t) { return String(t || "").toLowerCase().replace(/[^a-z0-9 ]/g, "").replace(/\s+/g, " ").trim(); }
 function liveAccepting() {
@@ -1297,7 +1307,7 @@ function liveArmSilence() {
       inputEl.value = liveInterim.trim(); autoresize();
       liveSubmitTranscript();
     }
-  }, 1400);
+  }, LIVE_FALLBACK_SILENCE_MS);
 }
 function liveSubmitTranscript() {
   if (!liveMode) return;
@@ -1484,17 +1494,24 @@ function liveDrainSentences(state, final) {
   while (true) {
     const rest = state.reply.slice(state.spokenTo);
     if (!rest.trim()) { state.spokenTo = state.reply.length; break; }
+    /* First spoken phrase starts voice sooner (2026-12-29 latency):
+       a clause ending (comma/semicolon/colon/dash) or a short complete
+       sentence of 12+ chars is enough for chunk one only; later chunks
+       keep the tested 35-char merge so pacing does not fragment. */
+    const firstChunk = state.spokenTo === 0;
+    const minChunk = firstChunk ? 12 : 35;
     let cut = -1;
-    const re = /[.!?]+(?=\s|$)/g; let m;
+    const re = firstChunk ? /[.!?,;:]+(?=\s|$)|\s[\u2014\u2013-]\s/g : /[.!?]+(?=\s|$)/g; let m;
     while ((m = re.exec(rest))) {
       const end = m.index + m[0].length;
       cut = end;
-      if (end >= 35) break; /* merge tiny fragments like "Yes." */
+      if (end >= minChunk) break; /* merge tiny fragments like "Yes." */
     }
-    if (cut < 35 && !final) {
-      if (rest.length > 220) {
-        cut = rest.lastIndexOf(" ", 220);
-        if (cut < 40) break;
+    if (cut < minChunk && !final) {
+      const cap = firstChunk ? 72 : 220;
+      if (rest.length > cap) {
+        cut = rest.lastIndexOf(" ", cap);
+        if (cut < (firstChunk ? 24 : 40)) break;
       } else break;
     }
     if (cut <= 0) { if (final) cut = rest.length; else break; }
@@ -1609,8 +1626,20 @@ function liveEncodeWav(chunks, sampleRate) {
   return new Blob([buf], { type: "audio/wav" });
 }
 async function liveFinishUtterance() {
-  const chunks = liveChunks, rate = liveCtx ? liveCtx.sampleRate : 48000;
+  const rate = liveCtx ? liveCtx.sampleRate : 48000;
+  /* Do not upload the endpoint silence: keep a 200ms tail after the
+     last word and drop the rest, so transcription gets a smaller,
+     cleaner file (2026-12-29 latency). Speech itself is untouched. */
+  let chunks = liveChunks.slice();
+  let trimMs = Math.max(0, liveSilenceMs - LIVE_TAIL_KEEP_MS);
+  while (trimMs > 0 && chunks.length > 1) {
+    const bufMs = chunks[chunks.length - 1].length / rate * 1000;
+    if (bufMs > trimMs) break;
+    chunks.pop(); trimMs -= bufMs;
+  }
   liveResetUtterance();
+  /* Fetch the sign-in token while transcription runs, not after it. */
+  liveTokenPromise = getGateIdToken().catch(function () { return null; });
   if (!liveMode || !chunks.length) return;
   liveSetUI("thinking", "Got it\u2026");
   let text = "";
@@ -1672,7 +1701,7 @@ function liveOnAudio(ev) {
   if (rms > threshold) { liveSpeechMs += bufMs; liveSilenceMs = 0; }
   else liveSilenceMs += bufMs;
   const totalMs = liveSpeechMs + liveSilenceMs;
-  if ((liveSilenceMs >= 900 && liveSpeechMs >= 300) || totalMs >= 30000) {
+  if ((liveSilenceMs >= LIVE_END_SILENCE_MS && liveSpeechMs >= 300) || totalMs >= 30000) {
     if (liveSpeechMs >= 300) liveFinishUtterance();
     else liveResetUtterance();
   }
