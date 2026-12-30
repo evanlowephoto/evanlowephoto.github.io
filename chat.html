@@ -70,10 +70,14 @@ body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Ar
 .subscribe-link{display:block;text-align:center;margin:2px 0 6px;color:var(--gold,#e8b93e);font-size:12.5px;font-weight:600;letter-spacing:.04em;text-decoration:underline;text-underline-offset:3px}
 .composer{position:relative}
 /* Attach pill (Evan, 2026-12-30): iOS-style translucent pill growing out
-   of the + button, anchored above the composer at the + button's left
-   edge — same look as the system Photo Library / Take Photo / Choose
-   Files menu, but in the right position instead of mid-screen. */
-.attach-menu{position:absolute;left:12px;bottom:calc(100% + 8px);z-index:20;min-width:248px;padding:8px 6px;display:flex;flex-direction:column;border-radius:28px;background:rgba(242,242,247,.92);color:#111318;border:.5px solid rgba(0,0,0,.08);box-shadow:0 18px 44px rgba(0,0,0,.28),0 2px 8px rgba(0,0,0,.16);-webkit-backdrop-filter:blur(22px) saturate(180%);backdrop-filter:blur(22px) saturate(180%);transform-origin:24px 100%;animation:attach-pill-in .16s ease-out}
+   of the + button — same look as the system Photo Library / Take Photo /
+   Choose Files menu. position:fixed + JS measuring the + button's rect
+   (positionAttachMenu) puts its bottom 8px above the composer top,
+   left edge at the +, on real iPhone
+   Safari; the old absolute bottom:calc(100% + 8px) inside the flex
+   composer floated it high mid-chat on Evan's iPhone (12:32 screenshot),
+   covering the greeting, even though Chromium anchored it correctly. */
+.attach-menu{position:fixed;left:12px;top:auto;bottom:auto;z-index:1002;min-width:248px;padding:8px 6px;display:flex;flex-direction:column;border-radius:28px;background:rgba(242,242,247,.92);color:#111318;border:.5px solid rgba(0,0,0,.08);box-shadow:0 18px 44px rgba(0,0,0,.28),0 2px 8px rgba(0,0,0,.16);-webkit-backdrop-filter:blur(22px) saturate(180%);backdrop-filter:blur(22px) saturate(180%);transform-origin:24px 100%;animation:attach-pill-in .16s ease-out}
 @media (prefers-color-scheme: dark){.attach-menu{background:rgba(58,58,62,.88);color:#fff;border-color:rgba(255,255,255,.14)}}
 @keyframes attach-pill-in{from{opacity:0;transform:scale(.88) translateY(6px)}to{opacity:1;transform:scale(1) translateY(0)}}
 @media (prefers-reduced-motion: reduce){.attach-menu{animation:none}}
@@ -1070,12 +1074,38 @@ function closeAttachMenu() {
   attachMenu.hidden = true;
   attachBtn.setAttribute("aria-expanded", "false");
 }
+/* Anchor the pill to the + button itself, measured fresh on every open
+   and on viewport changes while open (keyboard, rotation, Safari bars).
+   Fixed positioning + rect math cannot drift the way the old absolute
+   bottom:calc(100% + 8px) did on iPhone. visualViewport offsets convert
+   the button's visual-viewport rect into fixed/layout coordinates. */
+function positionAttachMenu() {
+  if (attachMenu.hidden) return;
+  var vv = window.visualViewport;
+  var r = attachBtn.getBoundingClientRect();
+  var composer = attachBtn.closest ? attachBtn.closest(".composer") : null;
+  var anchorTop = composer ? composer.getBoundingClientRect().top : r.top;
+  var left = r.left + (vv ? vv.offsetLeft : 0);
+  var top = anchorTop + (vv ? vv.offsetTop : 0) - attachMenu.offsetHeight - 8;
+  attachMenu.style.left = Math.max(8, left) + "px";
+  attachMenu.style.top = Math.max(8, top) + "px";
+}
 attachBtn.addEventListener("click", function (e) {
   e.stopPropagation();
   var opening = attachMenu.hidden;
   attachMenu.hidden = !opening;
   attachBtn.setAttribute("aria-expanded", opening ? "true" : "false");
+  if (opening) {
+    positionAttachMenu();
+    requestAnimationFrame(positionAttachMenu);
+  }
 });
+if (window.visualViewport) {
+  window.visualViewport.addEventListener("resize", positionAttachMenu);
+  window.visualViewport.addEventListener("scroll", positionAttachMenu);
+}
+window.addEventListener("resize", positionAttachMenu);
+window.addEventListener("orientationchange", positionAttachMenu);
 attachMenu.addEventListener("click", function (e) {
   var btn = e.target.closest ? e.target.closest("[data-attach]") : null;
   if (!btn) return;
