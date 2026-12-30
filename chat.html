@@ -68,28 +68,10 @@ body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Ar
 .send-btn:disabled{opacity:.5;cursor:default}
 .hint{font-size:11.5px;color:var(--muted);text-align:center;padding:8px 16px 12px}
 .subscribe-link{display:block;text-align:center;margin:2px 0 6px;color:var(--gold,#e8b93e);font-size:12.5px;font-weight:600;letter-spacing:.04em;text-decoration:underline;text-underline-offset:3px}
-.composer{position:relative}
-/* Attach pill (Evan, 2026-12-30): iOS-style translucent pill growing out
-   of the + button — same look as the system Photo Library / Take Photo /
-   Choose Files menu. position:fixed + JS measuring the + button's rect
-   (positionAttachMenu) puts its bottom 8px above the composer top,
-   left edge at the +, on real iPhone
-   Safari; the old absolute bottom:calc(100% + 8px) inside the flex
-   composer floated it high mid-chat on Evan's iPhone (12:32 screenshot),
-   covering the greeting, even though Chromium anchored it correctly. */
-.attach-menu{position:fixed;left:12px;top:auto;bottom:auto;z-index:1002;min-width:248px;padding:8px 6px;display:flex;flex-direction:column;border-radius:28px;background:rgba(242,242,247,.92);color:#111318;border:.5px solid rgba(0,0,0,.08);box-shadow:0 18px 44px rgba(0,0,0,.28),0 2px 8px rgba(0,0,0,.16);-webkit-backdrop-filter:blur(22px) saturate(180%);backdrop-filter:blur(22px) saturate(180%);transform-origin:24px 100%;animation:attach-pill-in .16s ease-out}
-@media (prefers-color-scheme: dark){.attach-menu{background:rgba(58,58,62,.88);color:#fff;border-color:rgba(255,255,255,.14)}}
-@keyframes attach-pill-in{from{opacity:0;transform:scale(.88) translateY(6px)}to{opacity:1;transform:scale(1) translateY(0)}}
-@media (prefers-reduced-motion: reduce){.attach-menu{animation:none}}
-.attach-menu[hidden]{display:none}
-.attach-menu button{display:flex;align-items:center;gap:14px;text-align:left;padding:12px 16px;min-height:50px;border:none;background:transparent;color:inherit;font:inherit;font-size:17px;letter-spacing:-.01em;cursor:pointer;border-radius:20px;-webkit-tap-highlight-color:transparent}
-.attach-menu button svg{width:24px;height:24px;flex:0 0 auto}
-.attach-menu button:active{background:rgba(120,120,128,.22)}
-.attach-menu button:focus-visible{outline:2px solid var(--blue);outline-offset:-2px}
-/* Attach-fix: file inputs must NOT be display:none. iOS/WebKit treats a
-   programmatic .click() on a display:none file input as untrusted and falls
-   back to its own source sheet. A 1px, fully transparent input stays in
-   layout, so the click from the custom menu keeps its user-gesture trust. */
+/* Attach-fix: file input must NOT be display:none. iOS/WebKit treats a
+   programmatic .click() on a display:none file input as untrusted. A 1px,
+   fully transparent input stays in layout, so the click from the + button
+   keeps its user-gesture trust and iOS shows its native pill once. */
 .file-input-visually-hidden{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none;overflow:hidden}
 .speak-row{margin-top:6px}
 .speak-btn{font:inherit;font-size:12px;line-height:1;padding:5px 10px;border-radius:999px;border:1px solid var(--line);background:transparent;color:var(--muted);cursor:pointer}
@@ -387,24 +369,13 @@ body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Ar
       <button type="button" id="liveEndBtn">End</button>
     </div>
     <div class="composer">
-      <button type="button" class="icon-btn" id="attachBtn" title="Attach a picture or file" aria-label="Attach a picture or file" aria-haspopup="menu" aria-expanded="false" aria-controls="attachMenu">&#xFF0B;</button>
-      <!-- Attach pill (Evan, 2026-12-30): + opens this iOS-style pill
-           anchored above the + button. Each row clicks its own input in
-           the same tap, aiming straight at that source: Take Photo uses
-           capture so iOS opens the camera directly, Choose Files accepts
-           only the text types Tiny Tim reads so iOS opens Files directly.
-           Photo Library is the one Apple limitation: a web page has no
-           library-only input, so accept="image/*" makes iOS show its own
-           sheet once more before the library. handlePickedFile routes
-           every pick by type, same as before. -->
-      <div class="attach-menu" id="attachMenu" role="menu" aria-label="Attach" hidden>
-        <button type="button" role="menuitem" data-attach="photoInput"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="15" height="13" rx="2.5"></rect><path d="M7 6V5a2.5 2.5 0 0 1 2.5-2.5H18A2.5 2.5 0 0 1 20.5 5v8.5A2.5 2.5 0 0 1 18 16h-1"></path><circle cx="8" cy="10.5" r="1.4"></circle><path d="m4.5 17.5 4-4 3 3 2.5-2.5 3 3"></path></svg>Photo Library</button>
-        <button type="button" role="menuitem" data-attach="cameraInput"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h2.2l1.6-2.4A1.5 1.5 0 0 1 9 4.8h6a1.5 1.5 0 0 1 1.2.7L17.8 8H20a1.5 1.5 0 0 1 1.5 1.5V18a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 18V9.5A1.5 1.5 0 0 1 4 8Z"></path><circle cx="12" cy="13.2" r="3.4"></circle></svg>Take Photo</button>
-        <button type="button" role="menuitem" data-attach="filesInput"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7.5A1.5 1.5 0 0 1 4.5 6h4l2 2.5h9A1.5 1.5 0 0 1 21 10v7.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5Z"></path></svg>Choose Files</button>
-      </div>
-      <input type="file" id="photoInput" accept="image/*" multiple class="file-input-visually-hidden" aria-hidden="true" tabindex="-1">
-      <input type="file" id="cameraInput" accept="image/*" capture="environment" class="file-input-visually-hidden" aria-hidden="true" tabindex="-1">
-      <input type="file" id="filesInput" accept=".txt,.md,.markdown,.csv,.tsv,.json,.log,.html,.htm,.xml,.js,.mjs,.ts,.py,.css,.yml,.yaml,text/plain,text/markdown,text/csv,text/tab-separated-values,text/html,text/xml,text/javascript,text/css,application/json,application/xml" multiple class="file-input-visually-hidden" aria-hidden="true" tabindex="-1">
+      <button type="button" class="icon-btn" id="attachBtn" title="Attach a picture or file" aria-label="Attach a picture or file">&#xFF0B;</button>
+      <!-- One pill only (Evan, 2026-12-30): no custom menu. + clicks this
+           single input directly, so iOS shows its own native pill once
+           (Photo Library / Take Photo / Choose Files). Accept covers
+           pictures plus the text types Tiny Tim reads; handlePickedFile
+           routes every pick by type, same as before. -->
+      <input type="file" id="attachInput" accept="image/*,.txt,.md,.markdown,.csv,.tsv,.json,.log,.html,.htm,.xml,.js,.mjs,.ts,.py,.css,.yml,.yaml,text/plain,text/markdown,text/csv,text/tab-separated-values,text/html,text/xml,text/javascript,text/css,application/json,application/xml" multiple class="file-input-visually-hidden" aria-hidden="true" tabindex="-1">
       <textarea id="input" rows="1" autocorrect="on" autocapitalize="sentences" spellcheck="true" enterkeyhint="send" placeholder="Message Tiny Tim&hellip;" aria-label="Message"></textarea>
       <button type="button" class="icon-btn" id="micBtn" title="Live voice chat" aria-label="Start live voice chat" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"></rect><path d="M5 10a7 7 0 0 0 14 0"></path><line x1="12" y1="19" x2="12" y2="22"></line></svg></button>
       <button class="send-btn" id="sendBtn" title="Send" aria-label="Send">&uarr;</button>
@@ -453,7 +424,7 @@ const messagesEl = document.getElementById("messages");
 const inputEl = document.getElementById("input");
 const sendBtn = document.getElementById("sendBtn");
 const attachBtn = document.getElementById("attachBtn");
-const attachMenu = document.getElementById("attachMenu");
+const attachInput = document.getElementById("attachInput");
 const thumbStrip = document.getElementById("thumbStrip");
 const statusPill = document.getElementById("statusPill");
 const statusText = document.getElementById("statusText");
@@ -1060,71 +1031,20 @@ async function send(opts) {
     }
   }
 }
-/* Attach pill (Evan, 2026-12-30): + toggles the iOS-style pill anchored
-   above it; each row clicks its own input synchronously in the same tap
-   (camera via capture, files via text-only accept, library via image/* —
-   see the composer comment for Apple's library limitation).
+/* One pill only (Evan, 2026-12-30): + clicks the single file input
+   directly, so iOS shows its native pill once (Photo Library / Take
+   Photo / Choose Files) — no custom menu first, no second pill.
    NO in-flight guard: the previous pickInFlight flag only cleared on
    change/cancel/window-focus, and iOS fires none of those when the
    native sheet is cancelled (the page never blurred), so + stayed dead
    after the first use on Evan's iPhone. No guard is needed — the native
-   sheet is modal while open, and the pill hides on the row tap, so a
-   second row tap cannot reach a hidden menu. */
-function closeAttachMenu() {
-  attachMenu.hidden = true;
-  attachBtn.setAttribute("aria-expanded", "false");
-}
-/* Anchor the pill to the + button itself, measured fresh on every open
-   and on viewport changes while open (keyboard, rotation, Safari bars).
-   Fixed positioning + rect math cannot drift the way the old absolute
-   bottom:calc(100% + 8px) did on iPhone. visualViewport offsets convert
-   the button's visual-viewport rect into fixed/layout coordinates. */
-function positionAttachMenu() {
-  if (attachMenu.hidden) return;
-  var vv = window.visualViewport;
-  var r = attachBtn.getBoundingClientRect();
-  var composer = attachBtn.closest ? attachBtn.closest(".composer") : null;
-  var anchorTop = composer ? composer.getBoundingClientRect().top : r.top;
-  var left = r.left + (vv ? vv.offsetLeft : 0);
-  var top = anchorTop + (vv ? vv.offsetTop : 0) - attachMenu.offsetHeight - 8;
-  attachMenu.style.left = Math.max(8, left) + "px";
-  attachMenu.style.top = Math.max(8, top) + "px";
-}
-attachBtn.addEventListener("click", function (e) {
-  e.stopPropagation();
-  var opening = attachMenu.hidden;
-  attachMenu.hidden = !opening;
-  attachBtn.setAttribute("aria-expanded", opening ? "true" : "false");
-  if (opening) {
-    positionAttachMenu();
-    requestAnimationFrame(positionAttachMenu);
-  }
+   sheet is modal while open. Value cleared before click so re-picking
+   the same file fires change, and + works on every repeat use. */
+attachBtn.addEventListener("click", function () {
+  attachInput.value = ""; /* clear first so re-picking the same file fires change */
+  attachInput.click(); /* synchronous: must stay in this tap handler */
 });
-if (window.visualViewport) {
-  window.visualViewport.addEventListener("resize", positionAttachMenu);
-  window.visualViewport.addEventListener("scroll", positionAttachMenu);
-}
-window.addEventListener("resize", positionAttachMenu);
-window.addEventListener("orientationchange", positionAttachMenu);
-attachMenu.addEventListener("click", function (e) {
-  var btn = e.target.closest ? e.target.closest("[data-attach]") : null;
-  if (!btn) return;
-  var target = document.getElementById(btn.getAttribute("data-attach"));
-  closeAttachMenu();
-  if (!target) return;
-  target.value = ""; /* clear first so re-picking the same file fires change */
-  target.click(); /* synchronous: must stay in this tap handler */
-});
-document.addEventListener("click", function (e) {
-  if (!attachMenu.hidden && !attachMenu.contains(e.target) && e.target !== attachBtn) closeAttachMenu();
-});
-document.addEventListener("keydown", function (e) {
-  if (e.key === "Escape" && !attachMenu.hidden) { closeAttachMenu(); attachBtn.focus(); }
-});
-["photoInput", "cameraInput", "filesInput"].forEach(function (id) {
-  var el = document.getElementById(id);
-  el.addEventListener("change", function () { handlePickedFile(el); });
-});
+attachInput.addEventListener("change", function () { handlePickedFile(attachInput); });
 var TEXT_FILE_EXT = /\.(txt|md|markdown|csv|tsv|json|log|html?|xml|mjs|js|ts|py|css|ya?ml)$/i;
 function isTextFile(f) {
   return TEXT_FILE_EXT.test(f.name || "") || /^text\//.test(f.type || "") || f.type === "application/json";
