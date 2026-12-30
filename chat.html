@@ -103,7 +103,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Ar
 @media (max-width:480px), (max-height:500px){
   html,body{height:100%}
   body{overflow:hidden}
-  .wrap{max-width:min(760px,100%);height:100%;padding:0;padding-top:env(safe-area-inset-top);display:flex;flex-direction:column}
+  .wrap{max-width:min(760px,100%);height:100%;height:var(--vvh,100%);padding:0;padding-top:env(safe-area-inset-top);display:flex;flex-direction:column}
   .phone-shell{flex:1;display:flex;flex-direction:column;min-height:0;border-radius:0;border-left:none;border-right:none;overflow:hidden}
   .chat-header,.status-row,.time-label,.thumb-strip,.composer,.hint{flex:0 0 auto}
   .messages{height:auto;flex:1;min-height:0;overflow-y:auto}
@@ -377,20 +377,18 @@ body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Ar
     </div>
     <div class="composer">
       <button type="button" class="icon-btn" id="attachBtn" title="Attach a picture or file" aria-label="Attach a picture or file">&#xFF0B;</button>
-      <input type="file" id="fileInput" accept="image/*" multiple class="file-input-visually-hidden">
-      <input type="file" id="cameraInput" accept="image/*" capture="environment" class="file-input-visually-hidden">
-      <input type="file" id="chooseFileInput" accept=".txt,.md,.markdown,.csv,.tsv,.json,.log,.html,.htm,.xml,.js,.mjs,.ts,.py,.css,.yml,.yaml,text/plain,text/markdown,text/csv,text/tab-separated-values,text/html,text/xml,text/javascript,text/css,application/json,application/xml" multiple class="file-input-visually-hidden">
-      <div class="attach-menu" id="attachMenu" hidden>
-        <button type="button" id="libraryBtn">Photo Library</button>
-        <button type="button" id="cameraBtn">Camera</button>
-        <button type="button" id="chooseFileBtn">Documents</button>
-      </div>
-      <textarea id="input" rows="1" placeholder="Message Tiny Tim&hellip;" aria-label="Message"></textarea>
+      <!-- One attach layer only (Evan, 2026-12-30): + opens the system
+           picker directly. iOS shows its own Photo Library / Take Photo /
+           Choose Files sheet once; the old custom menu duplicated it.
+           Accept covers pictures plus the text-file types Tiny Tim reads,
+           and handlePickedFile routes each by type. -->
+      <input type="file" id="fileInput" accept="image/*,.txt,.md,.markdown,.csv,.tsv,.json,.log,.html,.htm,.xml,.js,.mjs,.ts,.py,.css,.yml,.yaml,text/plain,text/markdown,text/csv,text/tab-separated-values,text/html,text/xml,text/javascript,text/css,application/json,application/xml" multiple class="file-input-visually-hidden">
+      <textarea id="input" rows="1" autocorrect="on" autocapitalize="sentences" spellcheck="true" enterkeyhint="send" placeholder="Message Tiny Tim&hellip;" aria-label="Message"></textarea>
       <button type="button" class="icon-btn" id="micBtn" title="Live voice chat" aria-label="Start live voice chat" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"></rect><path d="M5 10a7 7 0 0 0 14 0"></path><line x1="12" y1="19" x2="12" y2="22"></line></svg></button>
       <button class="send-btn" id="sendBtn" title="Send" aria-label="Send">&uarr;</button>
     </div>
     <audio id="voiceAudio" playsinline preload="auto" style="position:absolute;width:1px;height:1px;opacity:0;pointer-events:none" aria-hidden="true"></audio>
-    <div class="hint">Tap the mic for live voice chat. Tap + for Photo Library, Camera, or Documents (text files). Through a secure proxy &mdash; no downloads, no key needed.</div>
+    <div class="hint">Tap the mic for live voice chat. Tap + to attach a picture or a text file. Through a secure proxy &mdash; no downloads, no key needed.</div>
     <p style="text-align:center;font-size:12px;margin:4px 12px 8px"><a href="policy.html#subscription-terms">Subscription Terms</a></p>
   </div>
 </div>
@@ -434,12 +432,6 @@ const inputEl = document.getElementById("input");
 const sendBtn = document.getElementById("sendBtn");
 const attachBtn = document.getElementById("attachBtn");
 const fileInput = document.getElementById("fileInput");
-const cameraInput = document.getElementById("cameraInput");
-const chooseFileInput = document.getElementById("chooseFileInput");
-const attachMenu = document.getElementById("attachMenu");
-const libraryBtn = document.getElementById("libraryBtn");
-const cameraBtn = document.getElementById("cameraBtn");
-const chooseFileBtn = document.getElementById("chooseFileBtn");
 const thumbStrip = document.getElementById("thumbStrip");
 const statusPill = document.getElementById("statusPill");
 const statusText = document.getElementById("statusText");
@@ -1046,40 +1038,23 @@ async function send(opts) {
     }
   }
 }
-function closeAttachMenu() { attachMenu.hidden = true; }
-/* Attach split (revised 2026-12-27, Evan's screenshot): every platform,
-   iOS included, taps + for this menu, then taps Photo Library, Camera, or
-   Documents. The inputs are deliberately separate: Photo Library/Camera
-   accept image/* only, Documents accepts text-document types only with no
-   image/*. The previous iOS flow clicked one mixed image+document input and
-   let Apple's sheet route it; choosing files there landed in Files Recents
-   showing only pictures, so documents were not reachable in practice.
-   A document-only input makes iOS open the Files document picker filtered
-   to documents instead. */
+/* Attach, one layer (Evan, 2026-12-30): + clicks the single file input
+   directly, so the system picker (iOS: Photo Library / Take Photo /
+   Choose Files) is the only menu. The previous custom Photo Library /
+   Camera / Documents menu duplicated that sheet and made him pick twice. */
 var pickInFlight = false;
 function endPick() { pickInFlight = false; }
-function pickFromMenu(input) {
-  if (pickInFlight) return;
-  pickInFlight = true;
-  closeAttachMenu();
-  input.click(); /* synchronous: must stay in this tap handler */
-}
 attachBtn.addEventListener("click", function (e) {
   e.stopPropagation();
   if (pickInFlight) return;
-  /* All platforms: + shows the menu so Documents can use its own
-     document-only input (see attach split note above). */
-  attachMenu.hidden = !attachMenu.hidden;
+  pickInFlight = true;
+  fileInput.click(); /* synchronous: must stay in this tap handler */
 });
-document.addEventListener("click", function (e) { if (!attachMenu.hidden && !attachMenu.contains(e.target) && e.target !== attachBtn) closeAttachMenu(); });
-libraryBtn.addEventListener("click", function (e) { e.stopPropagation(); e.preventDefault(); pickFromMenu(fileInput); });
-cameraBtn.addEventListener("click", function (e) { e.stopPropagation(); e.preventDefault(); pickFromMenu(cameraInput); });
-chooseFileBtn.addEventListener("click", function (e) { e.stopPropagation(); e.preventDefault(); pickFromMenu(chooseFileInput); });
 /* Release the guard on every picker outcome: chosen file, cancelled sheet,
    or focus returning to the page after a cancelled sheet (iOS does not
    always fire 'cancel'). */
 window.addEventListener("focus", endPick);
-["fileInput", "cameraInput", "chooseFileInput"].forEach(function (id) {
+["fileInput"].forEach(function (id) {
   var el = document.getElementById(id);
   el.addEventListener("cancel", endPick);
 });
@@ -1138,8 +1113,6 @@ function handlePickedFile(pickedInput) {
   })(0);
 }
 fileInput.addEventListener("change", function () { endPick(); handlePickedFile(fileInput); });
-cameraInput.addEventListener("change", function () { endPick(); handlePickedFile(cameraInput); });
-chooseFileInput.addEventListener("change", function () { endPick(); handlePickedFile(chooseFileInput); });
 function renderThumbs() {
   thumbStrip.innerHTML = "";
   thumbStrip.hidden = !pendingImages.length && !pendingFiles.length && !multiNote;
@@ -1795,7 +1768,12 @@ if(so){so.addEventListener("click",function(){try{window.__tinySignOut&&window._
 var gb=document.getElementById("gateBar"), comp=document.querySelector(".composer");
 if(gb&&comp&&gb.parentNode!==comp.parentNode){comp.parentNode.insertBefore(gb,comp);}
 setInterval(function(){var a=document.getElementById("agentStatus"),t=document.getElementById("statusText");if(a&&t&&a.textContent!==t.textContent){a.textContent=t.textContent;}},500);
-if(window.visualViewport){window.visualViewport.addEventListener("resize",function(){window.scrollTo(0,0);});}
+/* Keyboard fix 2026-12-30 (Evan, iOS): shell height tracks visualViewport
+   (--vvh) so the composer rides above the on-screen keyboard instead of
+   sitting under it; no scroll-up workaround needed. */
+function syncVvh(){var vv=window.visualViewport;document.documentElement.style.setProperty("--vvh",(vv?vv.height:window.innerHeight)+"px");window.scrollTo(0,0);}
+if(window.visualViewport){window.visualViewport.addEventListener("resize",syncVvh);window.visualViewport.addEventListener("scroll",syncVvh);}
+window.addEventListener("resize",syncVvh);syncVvh();
 })();
 </script>
 <script type="module">

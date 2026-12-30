@@ -2,12 +2,12 @@
 <html lang="en">
 <head>
 <style>
-#tt-bubble{position:fixed;right:calc(20px + env(safe-area-inset-right,0px));bottom:calc(20px + env(safe-area-inset-bottom,0px));z-index:9999;display:flex;flex-direction:column;align-items:flex-end;gap:10px}
+#tt-bubble{position:fixed;right:calc(20px + env(safe-area-inset-right,0px));bottom:calc(20px + env(safe-area-inset-bottom,0px) + var(--tt-kb,0px));z-index:9999;display:flex;flex-direction:column;align-items:flex-end;gap:10px}
   #tt-launch{width:40px;height:40px;border-radius:50%;border:2px solid #fff;background:#a56e00;padding:0;cursor:pointer;box-shadow:0 6px 20px rgba(0,0,0,.35);overflow:hidden}
   #tt-launch img{width:100%;height:100%;object-fit:cover;display:block}
   #tt-teaser{position:relative;max-width:260px;background:#fff;color:#121411;border-radius:14px;padding:12px 36px 12px 14px;box-shadow:0 6px 20px rgba(0,0,0,.3);font-size:15px;line-height:1.45}
   #tt-teaser button{position:absolute;top:6px;right:8px;width:28px;height:28px;padding:0;background:none;border:none;font-size:18px;line-height:1;cursor:pointer;color:#5d625a}
-  #tt-panel{display:none;width:min(300px,calc(100vw - 32px));height:380px;max-height:min(60vh,calc(100vh - 110px));max-height:min(60dvh,calc(100dvh - 110px));background:#fff;color:#121411;border-radius:16px;box-shadow:0 10px 30px rgba(0,0,0,.35);overflow:hidden;flex-direction:column}
+  #tt-panel{display:none;width:min(300px,calc(100vw - 32px));height:380px;max-height:min(60vh,calc(100vh - 110px));max-height:min(60dvh,calc(var(--tt-vvh,100dvh) - 110px));background:#fff;color:#121411;border-radius:16px;box-shadow:0 10px 30px rgba(0,0,0,.35);overflow:hidden;flex-direction:column}
   #tt-panel.open{display:flex}
   #tt-panel-head{display:flex;align-items:center;gap:10px;background:#121411;color:#fff;padding:12px 14px}
   #tt-panel-head img{width:40px;height:40px;border-radius:50%;object-fit:cover}
@@ -29,7 +29,7 @@
    (body.android-fix, set by the inline script after the body tag).
    iOS gets NO change at all from this block. */
 @media (max-width:480px){
-  body.android-fix #tt-bubble{right:calc(12px + env(safe-area-inset-right,0px));bottom:calc(12px + env(safe-area-inset-bottom,0px))}
+  body.android-fix #tt-bubble{right:calc(12px + env(safe-area-inset-right,0px));bottom:calc(12px + env(safe-area-inset-bottom,0px) + var(--tt-kb,0px))}
   body.android-fix #tt-launch{width:60px;height:60px}
   body.android-fix #tt-panel{width:min(300px,calc(100vw - 24px))}
   body.android-fix #tt-panel-head{padding:14px}
@@ -959,7 +959,7 @@ footer{border-top:1px solid var(--line)}
     </div>
     <div id="tt-msgs" aria-live="polite"></div>
     <form id="tt-form">
-      <input id="tt-input" type="text" autocomplete="off" placeholder="Ask about photography or prints…" aria-label="Type a message to Monty Mantis">
+      <input id="tt-input" type="text" autocomplete="off" autocorrect="on" autocapitalize="sentences" spellcheck="true" enterkeyhint="send" placeholder="Ask about photography or prints…" aria-label="Type a message to Monty Mantis">
       <button id="tt-send" type="submit">Send</button>
     </form>
     <div id="tt-foot"><span id="tt-count"></span></div>
@@ -1003,6 +1003,23 @@ var inputEl = document.getElementById("tt-input");
 var sendBtn = document.getElementById("tt-send");
 var countEl = document.getElementById("tt-count");
 var panel = document.getElementById("tt-panel");
+/* Keyboard fix 2026-12-30 (Evan, iOS): fixed-bottom panel sat under the
+   on-screen keyboard. Track visualViewport: --tt-kb lifts the whole bubble
+   above the keyboard, --tt-vvh caps panel height to the visible area. */
+function ttSyncViewport(){
+  var vv = window.visualViewport;
+  var kb = vv ? Math.max(0, window.innerHeight - vv.height - vv.offsetTop) : 0;
+  document.documentElement.style.setProperty("--tt-kb", kb + "px");
+  document.documentElement.style.setProperty("--tt-vvh", (vv ? vv.height : window.innerHeight) + "px");
+}
+if (window.visualViewport) {
+  window.visualViewport.addEventListener("resize", ttSyncViewport);
+  window.visualViewport.addEventListener("scroll", ttSyncViewport);
+}
+window.addEventListener("resize", ttSyncViewport);
+inputEl.addEventListener("focus", function(){ ttSyncViewport(); setTimeout(ttSyncViewport, 300); });
+inputEl.addEventListener("blur", function(){ setTimeout(ttSyncViewport, 300); });
+ttSyncViewport();
 var teaser = document.getElementById("tt-teaser");
 var chatHistory = [];
 function todayStr(){ return new Date().toISOString().slice(0, 10); }
