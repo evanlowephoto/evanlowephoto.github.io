@@ -1059,27 +1059,30 @@ async function send(opts) {
 /* Attach pill (Evan, 2026-12-30): + toggles the iOS-style pill anchored
    above it; each row clicks its own input synchronously in the same tap
    (camera via capture, files via text-only accept, library via image/* —
-   see the composer comment for Apple's library limitation). */
-var pickInFlight = false;
-function endPick() { pickInFlight = false; }
+   see the composer comment for Apple's library limitation).
+   NO in-flight guard: the previous pickInFlight flag only cleared on
+   change/cancel/window-focus, and iOS fires none of those when the
+   native sheet is cancelled (the page never blurred), so + stayed dead
+   after the first use on Evan's iPhone. No guard is needed — the native
+   sheet is modal while open, and the pill hides on the row tap, so a
+   second row tap cannot reach a hidden menu. */
 function closeAttachMenu() {
   attachMenu.hidden = true;
   attachBtn.setAttribute("aria-expanded", "false");
 }
 attachBtn.addEventListener("click", function (e) {
   e.stopPropagation();
-  if (pickInFlight) return;
   var opening = attachMenu.hidden;
   attachMenu.hidden = !opening;
   attachBtn.setAttribute("aria-expanded", opening ? "true" : "false");
 });
 attachMenu.addEventListener("click", function (e) {
   var btn = e.target.closest ? e.target.closest("[data-attach]") : null;
-  if (!btn || pickInFlight) return;
+  if (!btn) return;
   var target = document.getElementById(btn.getAttribute("data-attach"));
   closeAttachMenu();
   if (!target) return;
-  pickInFlight = true;
+  target.value = ""; /* clear first so re-picking the same file fires change */
   target.click(); /* synchronous: must stay in this tap handler */
 });
 document.addEventListener("click", function (e) {
@@ -1088,14 +1091,9 @@ document.addEventListener("click", function (e) {
 document.addEventListener("keydown", function (e) {
   if (e.key === "Escape" && !attachMenu.hidden) { closeAttachMenu(); attachBtn.focus(); }
 });
-/* Release the guard on every picker outcome: chosen file, cancelled sheet,
-   or focus returning to the page after a cancelled sheet (iOS does not
-   always fire 'cancel'). */
-window.addEventListener("focus", endPick);
 ["photoInput", "cameraInput", "filesInput"].forEach(function (id) {
   var el = document.getElementById(id);
-  el.addEventListener("cancel", endPick);
-  el.addEventListener("change", function () { endPick(); handlePickedFile(el); });
+  el.addEventListener("change", function () { handlePickedFile(el); });
 });
 var TEXT_FILE_EXT = /\.(txt|md|markdown|csv|tsv|json|log|html?|xml|mjs|js|ts|py|css|ya?ml)$/i;
 function isTextFile(f) {
