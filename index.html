@@ -49,13 +49,13 @@ html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
   <meta name="description" content="Macro and nature photography, shot on iPhone in Fishers, Indiana.">
   <meta property="og:title" content="Evan Lowe — Macro Photography">
   <meta property="og:description" content="Macro and nature photography, shot on iPhone in Fishers, Indiana.">
-  <meta property="og:image" content="https://evanlowephoto.github.io/asset-001.jpg">
+  <meta property="og:image" content="https://evanlowephoto.com/asset-001.jpg">
   <meta property="og:type" content="website">
-  <meta property="og:url" content="https://evanlowephoto.github.io/">
+  <meta property="og:url" content="https://evanlowephoto.com/">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="Evan Lowe — Macro Photography">
   <meta name="twitter:description" content="Macro and nature photography, shot on iPhone in Fishers, Indiana.">
-  <meta name="twitter:image" content="https://evanlowephoto.github.io/asset-001.jpg">
+  <meta name="twitter:image" content="https://evanlowephoto.com/asset-001.jpg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="preconnect" href="https://erl-print-orders.evan996.workers.dev">
@@ -405,6 +405,23 @@ footer{border-top:1px solid var(--line)}
   };
 })();
 </script>
+<style>/* Polish pass 2026-12-30 (local package, not live): visual only, no JS/attach/nav-structure changes.
+   Legibility over bright hero sky, smaller Monty teaser on phones so it covers less headline,
+   visible keyboard focus, calmer hover/selection. Tap targets and keyboard fix untouched. */
+.navlinks a,.wordmark{filter:drop-shadow(0 1px 6px rgba(0,0,0,.55))}
+.hero-copy h1,.hero-copy .kicker,.hero-copy .hero-note{text-shadow:0 1px 14px rgba(0,0,0,.45)}
+::selection{background:rgba(232,185,62,.35)}
+a:focus-visible,button:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--gold-bright);outline-offset:3px;border-radius:2px}
+.buy-btn,.print-buy-btn,.contact-btn{transition:background .2s,color .2s,border-color .2s,transform .15s}
+.buy-btn:active,.print-buy-btn:active{transform:scale(.98)}
+.price-row{transition:background .2s}
+@media(hover:hover){.price-row:hover{background:rgba(255,255,255,.03)}}
+.collection figcaption,.elite .caption,.gallery-slide .caption{backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px)}
+@media(max-width:480px){
+  #tt-teaser{max-width:min(228px,calc(100vw - 96px));padding:10px 34px 10px 12px;font-size:13.5px;line-height:1.4;border-radius:12px}
+  .hero-copy{padding-bottom:92px}
+}
+</style>
 </head>
 <body><script>if(/Android/i.test(navigator.userAgent)){document.body.classList.add('android-fix');}</script><div class="tiny-tim-banner" style="position:relative;z-index:20;background:#121411;color:#f7f3e9;text-align:center;padding:14px 20px;font:600 14px/1.5 'Manrope','Helvetica Neue',sans-serif;"><a href="chat.html?v=20261228c" style="color:#e8b93e;text-decoration:underline;">Talk with Tiny Tim</a><span style="display:block;margin-top:2px;font-weight:400;font-size:13px;color:#d5d6cf;">Use computer vision to identify what's in your pictures.</span></div>
   
@@ -437,72 +454,7 @@ footer{border-top:1px solid var(--line)}
   </section>
 
   <main>
-    <section class="section" id="work" aria-labelledby="collections-title">
-      <div class="section-head">
-        <div><p class="section-label">Selected work</p><h2 id="collections-title">Collections</h2></div>
-        <span class="section-count">Four ways of looking closer</span>
-      </div>
-      <div class="collection-grid">
-        <figure class="collection" data-photo="asset-002"><img loading="lazy" src="asset-002.jpg?v=20261227" alt="Orange fritillary butterfly with wings spread among green leaves"><span class="photo-watermark" aria-hidden="true"><strong>© Evan Lowe</strong><small>@evantoocool99</small></span><figcaption><h3>Insects</h3><p>Small lives, held still.</p></figcaption></figure>
-        <figure class="collection" data-photo="asset-003"><img loading="lazy" src="asset-003.jpg" alt="Black-and-white close-up of a layered zinnia flower"><span class="photo-watermark" aria-hidden="true"><strong>© Evan Lowe</strong><small>@evantoocool99</small></span><figcaption><h3>Floral</h3><p>Structure in bloom.</p></figcaption></figure>
-        <figure class="collection" data-photo="asset-004"><img loading="lazy" src="asset-004.jpg" alt="Layered bracket fungi growing from a tree trunk in the woods"><span class="photo-watermark" aria-hidden="true"><strong>© Evan Lowe</strong><small>@evantoocool99</small></span><figcaption><h3>Fungi</h3><p>Found on the forest floor.</p></figcaption></figure>
-        <figure class="collection" data-photo="asset-005"><img loading="lazy" src="asset-005.jpg" alt="Close-up of a pale green milkweed pod against bright summer foliage"><span class="photo-watermark" aria-hidden="true"><strong>© Evan Lowe</strong><small>@evantoocool99</small></span><figcaption><h3>Abstracts</h3><p>Nature, rearranged by the eye.</p></figcaption></figure>
-      </div>
-    </section>
-
-    <section class="fungi-film-wrap" id="fungi" aria-labelledby="fungi-title">
-      <div class="section">
-        <div class="section-head">
-          <div><p class="section-label">Fungi</p><h2 id="fungi-title">Inky cap</h2></div>
-          <span class="section-count">Field videos · Not for sale</span>
-        </div>
-        <div class="gallery-wrap fungi-video-carousel" style="--gallery-count:3">
-          <div class="gallery-frame">
-            <div class="gallery-viewport" id="fungi-video-viewport" tabindex="0" aria-label="Inky cap field videos carousel">
-              <figure class="gallery-slide">
-                <div class="fungi-video-frame">
-                  <video controls playsinline preload="metadata" poster="asset-006.jpg" aria-label="Shaggy mane mushroom releasing black ink onto Evan's fingertips">
-                    <source src="asset-007.mp4" type="video/mp4">
-                    Your browser does not support embedded video.
-                  </video>
-                  <span class="photo-watermark" aria-hidden="true"><strong>© Evan Lowe</strong><small>@evantoocool99</small></span>
-                </div>
-                <figcaption><strong>Shaggy mane, doing what it does.</strong>The ink came right off on my fingers. That’s exactly how the scene looked.</figcaption>
-              </figure>
-              <figure class="gallery-slide">
-                <div class="fungi-video-frame">
-                  <video controls playsinline preload="metadata" poster="asset-008.jpg" aria-label="Shaggy mane mushroom laid beside a tape measure, measuring over 14 inches">
-                    <source src="asset-009.mp4" type="video/mp4">
-                    Your browser does not support embedded video.
-                  </video>
-                  <span class="photo-watermark" aria-hidden="true"><strong>© Evan Lowe</strong><small>@evantoocool99</small></span>
-                </div>
-                <figcaption><strong>Shaggy mane, tape-measured over 14 inches.</strong></figcaption>
-              </figure>
-              <figure class="gallery-slide">
-                <div class="fungi-video-frame">
-                  <video controls playsinline preload="metadata" poster="asset-010.jpg" aria-label="Dryad's saddle bracket fungus with a tape measure across it reading 15 and one eighth inches">
-                    <source src="asset-011.mp4" type="video/mp4">
-                    Your browser does not support embedded video.
-                  </video>
-                  <span class="photo-watermark" aria-hidden="true"><strong>© Evan Lowe</strong><small>@evantoocool99</small></span>
-                </div>
-                <figcaption><strong>15⅛-inch dryad's saddle, tape-measured.</strong></figcaption>
-              </figure>
-            </div>
-            <button class="gallery-arrow gallery-prev" type="button" aria-label="Previous video"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg></button>
-            <button class="gallery-arrow gallery-next" type="button" aria-label="Next video"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></button>
-          </div>
-          <div class="gallery-controls">
-            <span class="gallery-status" aria-live="polite">01 / 03</span>
-            <div class="gallery-progress" aria-hidden="true"><span></span></div>
-            <span class="gallery-hint">Swipe or use arrows</span>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <section class="gallery-wrap all-visible" aria-labelledby="shaggy-gallery-title">
+    <section class="gallery-wrap all-visible" id="work" aria-labelledby="shaggy-gallery-title">
       <div class="section">
         <div class="section-head"><div><p class="section-label">2026 collection</p><h2 id="shaggy-gallery-title">Best of Shaggy Manes 2026</h2></div><span class="section-count">Eight photographs</span></div>
         <div class="gallery-frame">
@@ -600,6 +552,19 @@ footer{border-top:1px solid var(--line)}
           <figure class="recent-fungi-photo"><img loading="lazy" src="asset-063.jpg" alt="Close-up of a broad brown bracket fungus with a pale rim"><span class="photo-watermark" aria-hidden="true"><strong>© Evan Lowe</strong><small>@evantoocool99</small></span><button type="button" class="print-buy-btn" data-photo="asset-063">Buy this print</button></figure>
           <figure class="recent-fungi-photo"><img loading="lazy" src="asset-064.jpg" alt="Multiple brown bracket fungi encircling the base of a tree"><span class="photo-watermark" aria-hidden="true"><strong>© Evan Lowe</strong><small>@evantoocool99</small></span><button type="button" class="print-buy-btn" data-photo="asset-064">Buy this print</button></figure>
         </div>
+      </div>
+    </section>
+
+    <section class="section" aria-labelledby="collections-title">
+      <div class="section-head">
+        <div><p class="section-label">Selected work</p><h2 id="collections-title">Collections</h2></div>
+        <span class="section-count">Four ways of looking closer</span>
+      </div>
+      <div class="collection-grid">
+        <figure class="collection" data-photo="asset-002"><img loading="lazy" src="asset-002.jpg?v=20261227" alt="Orange fritillary butterfly with wings spread among green leaves"><span class="photo-watermark" aria-hidden="true"><strong>© Evan Lowe</strong><small>@evantoocool99</small></span><figcaption><h3>Insects</h3><p>Small lives, held still.</p></figcaption></figure>
+        <figure class="collection" data-photo="asset-003"><img loading="lazy" src="asset-003.jpg" alt="Black-and-white close-up of a layered zinnia flower"><span class="photo-watermark" aria-hidden="true"><strong>© Evan Lowe</strong><small>@evantoocool99</small></span><figcaption><h3>Floral</h3><p>Structure in bloom.</p></figcaption></figure>
+        <figure class="collection" data-photo="asset-004"><img loading="lazy" src="asset-004.jpg" alt="Layered bracket fungi growing from a tree trunk in the woods"><span class="photo-watermark" aria-hidden="true"><strong>© Evan Lowe</strong><small>@evantoocool99</small></span><figcaption><h3>Fungi</h3><p>Found on the forest floor.</p></figcaption></figure>
+        <figure class="collection" data-photo="asset-005"><img loading="lazy" src="asset-005.jpg" alt="Close-up of a pale green milkweed pod against bright summer foliage"><span class="photo-watermark" aria-hidden="true"><strong>© Evan Lowe</strong><small>@evantoocool99</small></span><figcaption><h3>Abstracts</h3><p>Nature, rearranged by the eye.</p></figcaption></figure>
       </div>
     </section>
 
@@ -879,6 +844,58 @@ footer{border-top:1px solid var(--line)}
           <span class="gallery-status" aria-live="polite">01 / 10</span>
           <div class="gallery-progress" aria-hidden="true"><span></span></div>
           <span class="gallery-hint">Swipe or use arrows</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="fungi-film-wrap" id="fungi" aria-labelledby="fungi-title">
+      <div class="section">
+        <div class="section-head">
+          <div><p class="section-label">Fungi</p><h2 id="fungi-title">Inky cap</h2></div>
+          <span class="section-count">Field videos · Not for sale</span>
+        </div>
+        <div class="gallery-wrap fungi-video-carousel" style="--gallery-count:3">
+          <div class="gallery-frame">
+            <div class="gallery-viewport" id="fungi-video-viewport" tabindex="0" aria-label="Inky cap field videos carousel">
+              <figure class="gallery-slide">
+                <div class="fungi-video-frame">
+                  <video controls playsinline preload="metadata" poster="asset-006.jpg" aria-label="Shaggy mane mushroom releasing black ink onto Evan's fingertips">
+                    <source src="asset-007.mp4" type="video/mp4">
+                    Your browser does not support embedded video.
+                  </video>
+                  <span class="photo-watermark" aria-hidden="true"><strong>© Evan Lowe</strong><small>@evantoocool99</small></span>
+                </div>
+                <figcaption><strong>Shaggy mane, doing what it does.</strong>The ink came right off on my fingers. That’s exactly how the scene looked.</figcaption>
+              </figure>
+              <figure class="gallery-slide">
+                <div class="fungi-video-frame">
+                  <video controls playsinline preload="metadata" poster="asset-008.jpg" aria-label="Shaggy mane mushroom laid beside a tape measure, measuring over 14 inches">
+                    <source src="asset-009.mp4" type="video/mp4">
+                    Your browser does not support embedded video.
+                  </video>
+                  <span class="photo-watermark" aria-hidden="true"><strong>© Evan Lowe</strong><small>@evantoocool99</small></span>
+                </div>
+                <figcaption><strong>Shaggy mane, tape-measured over 14 inches.</strong></figcaption>
+              </figure>
+              <figure class="gallery-slide">
+                <div class="fungi-video-frame">
+                  <video controls playsinline preload="metadata" poster="asset-010.jpg" aria-label="Dryad's saddle bracket fungus with a tape measure across it reading 15 and one eighth inches">
+                    <source src="asset-011.mp4" type="video/mp4">
+                    Your browser does not support embedded video.
+                  </video>
+                  <span class="photo-watermark" aria-hidden="true"><strong>© Evan Lowe</strong><small>@evantoocool99</small></span>
+                </div>
+                <figcaption><strong>15⅛-inch dryad's saddle, tape-measured.</strong></figcaption>
+              </figure>
+            </div>
+            <button class="gallery-arrow gallery-prev" type="button" aria-label="Previous video"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg></button>
+            <button class="gallery-arrow gallery-next" type="button" aria-label="Next video"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></button>
+          </div>
+          <div class="gallery-controls">
+            <span class="gallery-status" aria-live="polite">01 / 03</span>
+            <div class="gallery-progress" aria-hidden="true"><span></span></div>
+            <span class="gallery-hint">Swipe or use arrows</span>
+          </div>
         </div>
       </div>
     </section>
