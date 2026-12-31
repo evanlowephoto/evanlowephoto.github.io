@@ -68,15 +68,10 @@ body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Ar
 .send-btn:disabled{opacity:.5;cursor:default}
 .hint{font-size:11.5px;color:var(--muted);text-align:center;padding:8px 16px 12px}
 .subscribe-link{display:block;text-align:center;margin:2px 0 6px;color:var(--gold,#e8b93e);font-size:12.5px;font-weight:600;letter-spacing:.04em;text-decoration:underline;text-underline-offset:3px}
-.composer{position:relative}
-.attach-menu{position:absolute;left:12px;bottom:62px;background:var(--surface);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow);padding:6px;display:flex;flex-direction:column;gap:4px;z-index:5}
-.attach-menu[hidden]{display:none}
-.attach-menu button{text-align:left;padding:9px 12px;border:none;background:transparent;color:var(--text);font:inherit;font-size:14px;cursor:pointer;border-radius:8px}
-.attach-menu button:hover{background:var(--surface2)}
-/* Attach-fix: file inputs must NOT be display:none. iOS/WebKit treats a
-   programmatic .click() on a display:none file input as untrusted and falls
-   back to its own source sheet. A 1px, fully transparent input stays in
-   layout, so the click from the custom menu keeps its user-gesture trust. */
+/* Attach-fix: file input must NOT be display:none. iOS/WebKit treats a
+   programmatic .click() on a display:none file input as untrusted. A 1px,
+   fully transparent input stays in layout, so the click from the + button
+   keeps its user-gesture trust and iOS shows its native pill once. */
 .file-input-visually-hidden{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none;overflow:hidden}
 .speak-row{margin-top:6px}
 .speak-btn{font:inherit;font-size:12px;line-height:1;padding:5px 10px;border-radius:999px;border:1px solid var(--line);background:transparent;color:var(--muted);cursor:pointer}
@@ -197,8 +192,6 @@ body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Ar
 .top-menu button{min-height:44px}
 .top-menu label{display:block;color:#fff;font-size:13px;padding:8px 12px 2px}
 .top-menu select{display:block;width:calc(100% - 24px);min-height:44px;margin:4px 12px 8px;border-radius:8px;font:inherit}
-.attach-menu{bottom:70px}
-.attach-menu button{min-height:44px;min-width:44px}
 .thumb{overflow:visible}
 .thumb img{border-radius:12px}
 .thumb button{width:44px;height:44px;top:-10px;right:-10px;background:radial-gradient(circle at center,rgba(0,0,0,.6) 0 10px,transparent 11px)}
@@ -377,20 +370,18 @@ body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Ar
     </div>
     <div class="composer">
       <button type="button" class="icon-btn" id="attachBtn" title="Attach a picture or file" aria-label="Attach a picture or file">&#xFF0B;</button>
-      <input type="file" id="fileInput" accept="image/*" multiple class="file-input-visually-hidden">
-      <input type="file" id="cameraInput" accept="image/*" capture="environment" class="file-input-visually-hidden">
-      <input type="file" id="chooseFileInput" accept=".txt,.md,.markdown,.csv,.tsv,.json,.log,.html,.htm,.xml,.js,.mjs,.ts,.py,.css,.yml,.yaml,text/plain,text/markdown,text/csv,text/tab-separated-values,text/html,text/xml,text/javascript,text/css,application/json,application/xml" multiple class="file-input-visually-hidden">
-      <div class="attach-menu" id="attachMenu" hidden>
-        <button type="button" id="libraryBtn">Photo Library</button>
-        <button type="button" id="cameraBtn">Camera</button>
-        <button type="button" id="chooseFileBtn">Documents</button>
-      </div>
+      <!-- One pill only (Evan, 2026-12-30): no custom menu. + clicks this
+           single input directly, so iOS shows its own native pill once
+           (Photo Library / Take Photo / Choose Files). Accept covers
+           pictures plus the text types Tiny Tim reads; handlePickedFile
+           routes every pick by type, same as before. -->
+      <input type="file" id="attachInput" accept="image/*,.txt,.md,.markdown,.csv,.tsv,.json,.log,.html,.htm,.xml,.js,.mjs,.ts,.py,.css,.yml,.yaml,text/plain,text/markdown,text/csv,text/tab-separated-values,text/html,text/xml,text/javascript,text/css,application/json,application/xml" multiple class="file-input-visually-hidden" aria-hidden="true" tabindex="-1">
       <textarea id="input" rows="1" autocorrect="on" autocapitalize="sentences" spellcheck="true" enterkeyhint="send" placeholder="Message Tiny Tim&hellip;" aria-label="Message"></textarea>
       <button type="button" class="icon-btn" id="micBtn" title="Live voice chat" aria-label="Start live voice chat" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"></rect><path d="M5 10a7 7 0 0 0 14 0"></path><line x1="12" y1="19" x2="12" y2="22"></line></svg></button>
       <button class="send-btn" id="sendBtn" title="Send" aria-label="Send">&uarr;</button>
     </div>
     <audio id="voiceAudio" playsinline preload="auto" style="position:absolute;width:1px;height:1px;opacity:0;pointer-events:none" aria-hidden="true"></audio>
-    <div class="hint">Tap the mic for live voice chat. Tap + for Photo Library, Camera, or Documents (text files). Through a secure proxy &mdash; no downloads, no key needed.</div>
+    <div class="hint">Tap the mic for live voice chat. Tap + for Photo Library, Take Photo, or Choose Files. Through a secure proxy &mdash; no downloads, no key needed.</div>
     <p style="text-align:center;font-size:12px;margin:4px 12px 8px"><a href="policy.html#subscription-terms">Subscription Terms</a></p>
   </div>
 </div>
@@ -433,13 +424,7 @@ const messagesEl = document.getElementById("messages");
 const inputEl = document.getElementById("input");
 const sendBtn = document.getElementById("sendBtn");
 const attachBtn = document.getElementById("attachBtn");
-const fileInput = document.getElementById("fileInput");
-const cameraInput = document.getElementById("cameraInput");
-const chooseFileInput = document.getElementById("chooseFileInput");
-const attachMenu = document.getElementById("attachMenu");
-const libraryBtn = document.getElementById("libraryBtn");
-const cameraBtn = document.getElementById("cameraBtn");
-const chooseFileBtn = document.getElementById("chooseFileBtn");
+const attachInput = document.getElementById("attachInput");
 const thumbStrip = document.getElementById("thumbStrip");
 const statusPill = document.getElementById("statusPill");
 const statusText = document.getElementById("statusText");
@@ -1046,43 +1031,20 @@ async function send(opts) {
     }
   }
 }
-function closeAttachMenu() { attachMenu.hidden = true; }
-/* Attach split (revised 2026-12-27, Evan's screenshot): every platform,
-   iOS included, taps + for this menu, then taps Photo Library, Camera, or
-   Documents. The inputs are deliberately separate: Photo Library/Camera
-   accept image/* only, Documents accepts text-document types only with no
-   image/*. The previous iOS flow clicked one mixed image+document input and
-   let Apple's sheet route it; choosing files there landed in Files Recents
-   showing only pictures, so documents were not reachable in practice.
-   A document-only input makes iOS open the Files document picker filtered
-   to documents instead. */
-var pickInFlight = false;
-function endPick() { pickInFlight = false; }
-function pickFromMenu(input) {
-  if (pickInFlight) return;
-  pickInFlight = true;
-  closeAttachMenu();
-  input.click(); /* synchronous: must stay in this tap handler */
-}
-attachBtn.addEventListener("click", function (e) {
-  e.stopPropagation();
-  if (pickInFlight) return;
-  /* All platforms: + shows the menu so Documents can use its own
-     document-only input (see attach split note above). */
-  attachMenu.hidden = !attachMenu.hidden;
+/* One pill only (Evan, 2026-12-30): + clicks the single file input
+   directly, so iOS shows its native pill once (Photo Library / Take
+   Photo / Choose Files) — no custom menu first, no second pill.
+   NO in-flight guard: the previous pickInFlight flag only cleared on
+   change/cancel/window-focus, and iOS fires none of those when the
+   native sheet is cancelled (the page never blurred), so + stayed dead
+   after the first use on Evan's iPhone. No guard is needed — the native
+   sheet is modal while open. Value cleared before click so re-picking
+   the same file fires change, and + works on every repeat use. */
+attachBtn.addEventListener("click", function () {
+  attachInput.value = ""; /* clear first so re-picking the same file fires change */
+  attachInput.click(); /* synchronous: must stay in this tap handler */
 });
-document.addEventListener("click", function (e) { if (!attachMenu.hidden && !attachMenu.contains(e.target) && e.target !== attachBtn) closeAttachMenu(); });
-libraryBtn.addEventListener("click", function (e) { e.stopPropagation(); e.preventDefault(); pickFromMenu(fileInput); });
-cameraBtn.addEventListener("click", function (e) { e.stopPropagation(); e.preventDefault(); pickFromMenu(cameraInput); });
-chooseFileBtn.addEventListener("click", function (e) { e.stopPropagation(); e.preventDefault(); pickFromMenu(chooseFileInput); });
-/* Release the guard on every picker outcome: chosen file, cancelled sheet,
-   or focus returning to the page after a cancelled sheet (iOS does not
-   always fire 'cancel'). */
-window.addEventListener("focus", endPick);
-["fileInput", "cameraInput", "chooseFileInput"].forEach(function (id) {
-  var el = document.getElementById(id);
-  el.addEventListener("cancel", endPick);
-});
+attachInput.addEventListener("change", function () { handlePickedFile(attachInput); });
 var TEXT_FILE_EXT = /\.(txt|md|markdown|csv|tsv|json|log|html?|xml|mjs|js|ts|py|css|ya?ml)$/i;
 function isTextFile(f) {
   return TEXT_FILE_EXT.test(f.name || "") || /^text\//.test(f.type || "") || f.type === "application/json";
@@ -1137,9 +1099,6 @@ function handlePickedFile(pickedInput) {
     }
   })(0);
 }
-fileInput.addEventListener("change", function () { endPick(); handlePickedFile(fileInput); });
-cameraInput.addEventListener("change", function () { endPick(); handlePickedFile(cameraInput); });
-chooseFileInput.addEventListener("change", function () { endPick(); handlePickedFile(chooseFileInput); });
 function renderThumbs() {
   thumbStrip.innerHTML = "";
   thumbStrip.hidden = !pendingImages.length && !pendingFiles.length && !multiNote;
